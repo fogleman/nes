@@ -1,25 +1,25 @@
 package main
 
 import (
-	"io/ioutil"
 	"log"
 	"os"
-	"path"
-	"strings"
 
 	"github.com/fogleman/nes/ui"
 )
 
 func main() {
 	log.SetFlags(0)
-	paths := getPaths()
+	paths, dir := getPaths()
 	if len(paths) == 0 {
 		log.Fatalln("no rom files specified or found")
 	}
-	ui.Run(paths)
+	ui.Run(paths, dir)
 }
 
-func getPaths() []string {
+// getPaths returns the ROMs to offer: those in the directory given (or
+// the working directory), along with that directory so the list can be
+// refreshed, or the single file given.
+func getPaths() ([]string, string) {
 	var arg string
 	args := os.Args[1:]
 	if len(args) == 1 {
@@ -29,23 +29,10 @@ func getPaths() []string {
 	}
 	info, err := os.Stat(arg)
 	if err != nil {
-		return nil
+		return nil, ""
 	}
 	if info.IsDir() {
-		infos, err := ioutil.ReadDir(arg)
-		if err != nil {
-			return nil
-		}
-		var result []string
-		for _, info := range infos {
-			name := info.Name()
-			if !strings.HasSuffix(name, ".nes") {
-				continue
-			}
-			result = append(result, path.Join(arg, name))
-		}
-		return result
-	} else {
-		return []string{arg}
+		return ui.ScanROMs(arg), arg
 	}
+	return []string{arg}, ""
 }

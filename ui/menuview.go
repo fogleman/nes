@@ -2,6 +2,7 @@ package ui
 
 import (
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/fogleman/nes/nes"
@@ -20,6 +21,8 @@ const (
 type MenuView struct {
 	director     *Director
 	paths        []string
+	dir          string  // folder to rescan for ROMs, if any
+	scanTime     float64 // when dir was last scanned
 	texture      *Texture
 	nx, ny, i, j int
 	scroll       int
@@ -34,10 +37,15 @@ type MenuView struct {
 	waitRelease bool
 }
 
-func NewMenuView(director *Director, paths []string) View {
+// rescanInterval is how often, in seconds, the game list is refreshed
+// from its folder while it is shown.
+const rescanInterval = 1.0
+
+func NewMenuView(director *Director, paths []string, dir string) View {
 	view := MenuView{}
 	view.director = director
 	view.paths = paths
+	view.dir = dir
 	view.texture = NewTexture()
 	return &view
 }
@@ -139,7 +147,28 @@ func (view *MenuView) Exit() {
 	view.director.window.SetCharCallback(nil)
 }
 
+// rescan refreshes the game list from its folder, keeping the selection
+// on the same game if it is still there.
+func (view *MenuView) rescan() {
+	paths := ScanROMs(view.dir)
+	if slices.Equal(paths, view.paths) {
+		return
+	}
+	selected := ""
+	if index := view.nx*(view.j+view.scroll) + view.i; index >= 0 && index < len(view.paths) {
+		selected = view.paths[index]
+	}
+	view.paths = paths
+	if index := slices.Index(paths, selected); index >= 0 && view.nx > 0 {
+		view.highlight(index)
+	}
+}
+
 func (view *MenuView) Update(t, dt float64) {
+	if view.dir != "" && t-view.scanTime >= rescanInterval {
+		view.scanTime = t
+		view.rescan()
+	}
 	view.checkButtons()
 	view.texture.Purge()
 	window := view.director.window

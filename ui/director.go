@@ -62,8 +62,8 @@ func (d *Director) Step() {
 	}
 }
 
-func (d *Director) Start(paths []string) {
-	d.menuView = NewMenuView(d, paths)
+func (d *Director) Start(paths []string, dir string) {
+	d.menuView = NewMenuView(d, paths, dir)
 	if len(paths) == 1 {
 		d.PlayGame(paths[0])
 	} else {
