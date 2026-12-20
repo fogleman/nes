@@ -25,6 +25,8 @@ type GameView struct {
 	// other buttons work immediately
 	suppressed [2][8]bool
 	resetHeld  bool
+
+	pacer framePacer
 }
 
 func NewGameView(director *Director, console *nes.Console, title, hash string) View {
@@ -103,12 +105,19 @@ func (view *GameView) Update(t, dt float64) {
 	}
 
 	view.updateControllers()
-	console.StepSeconds(dt)
+	n, speed := view.pacer.frames(dt)
+	for range n {
+		console.StepFrame()
+	}
+	audio := view.director.audio
+	console.AdjustAudioSampleRate(audioRate(speed, len(audio.channel)))
 	gl.BindTexture(gl.TEXTURE_2D, view.texture)
-	setTexture(console.Buffer())
+	if n > 0 {
+		setTexture(console.Buffer())
+	}
 	view.director.renderer.Draw(window, view.director.settings)
 	gl.BindTexture(gl.TEXTURE_2D, 0)
-	if view.record {
+	if view.record && n > 0 {
 		view.frames = append(view.frames, copyImage(console.Buffer()))
 	}
 }

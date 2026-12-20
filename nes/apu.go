@@ -58,7 +58,8 @@ func init() {
 type APU struct {
 	console     *Console
 	channel     chan float32
-	sampleRate  float64
+	sampleRate  float64 // CPU cycles per audio sample (0: no audio)
+	sampleClock float64 // CPU cycles since the last sample
 	pulse1      Pulse
 	pulse2      Pulse
 	triangle    Triangle
@@ -116,15 +117,15 @@ func (apu *APU) Load(decoder *gob.Decoder) error {
 }
 
 func (apu *APU) Step() {
-	cycle1 := apu.cycle
 	apu.cycle++
-	cycle2 := apu.cycle
 	apu.stepTimer()
 	apu.stepFrameCounter()
-	s1 := int(float64(cycle1) / apu.sampleRate)
-	s2 := int(float64(cycle2) / apu.sampleRate)
-	if s1 != s2 {
-		apu.sendSample()
+	if apu.sampleRate > 0 {
+		apu.sampleClock++
+		if apu.sampleClock >= apu.sampleRate {
+			apu.sampleClock -= apu.sampleRate
+			apu.sendSample()
+		}
 	}
 }
 

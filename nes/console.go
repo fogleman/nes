@@ -118,7 +118,19 @@ func (console *Console) SetAudioChannel(channel chan float32) {
 	console.APU.channel = channel
 }
 
+// AdjustAudioSampleRate changes how many samples per emulated second the
+// APU produces, without resetting its filters, to keep the audio output
+// fed when the emulation runs slightly off the NES's own speed.
+func (console *Console) AdjustAudioSampleRate(sampleRate float64) {
+	if sampleRate > 0 && console.APU.filterChain != nil {
+		console.APU.sampleRate = CPUFrequency / sampleRate
+	}
+}
+
 func (console *Console) SetAudioSampleRate(sampleRate float64) {
+	if sampleRate == 0 {
+		console.APU.sampleRate = 0
+	}
 	if sampleRate != 0 {
 		// Convert samples per second to cpu steps per sample
 		console.APU.sampleRate = CPUFrequency / sampleRate
