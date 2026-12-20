@@ -50,9 +50,8 @@ func Run(paths []string, dir string) {
 		log.Fatalln(err)
 	}
 	window.MakeContextCurrent()
-	// wait for the display's refresh on each buffer swap: the game view
-	// paces NES frames against it
-	glfw.SwapInterval(1)
+	// no vsync: the main loop schedules frames itself (see Director.Run)
+	glfw.SwapInterval(0)
 
 	// initialize gl
 	if err := gl.Init(); err != nil {

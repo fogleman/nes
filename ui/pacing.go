@@ -11,75 +11,66 @@ import (
 const nesFrameRate = nes.CPUFrequency * 3 / (341*262 - 0.5)
 
 // lockTolerance is how close (relative) the display's refresh rate, or a
-// whole fraction of it, must be to the NES frame rate to run one NES frame
-// per that many refreshes. 60 Hz is 0.16% off.
+// whole fraction of it, must be to the NES frame rate for the emulation to
+// follow the display instead. 60 Hz is 0.16% off.
 const lockTolerance = 0.01
 
 // maxFramesPerUpdate bounds the catch-up after a stall (a dragged window,
-// a slow frame), so the emulation skips ahead instead of racing.
+// a slow frame): beyond it the schedule restarts instead of racing.
 const maxFramesPerUpdate = 4
 
-// framePacer decides how many whole NES frames to run on each display
-// refresh. When the refresh rate is a multiple of about 60 Hz (60, 120,
-// 240 Hz) it runs exactly one frame every refreshes-per-frame refreshes, so
-// every frame is shown for the same time; the emulation then runs at the
-// display's pace, a fraction of a percent off the NES's, which the audio
-// rate absorbs. Otherwise it runs frames against the clock.
-type framePacer struct {
-	period  float64 // measured time between refreshes (moving average)
-	samples int     // refreshes measured
-	acc     float64 // time owed to the emulation
-}
-
-// frames returns how many NES frames to run for a refresh dt seconds after
-// the previous one, and the emulation speed relative to a real NES.
-func (p *framePacer) frames(dt float64) (int, float64) {
-	if dt <= 0 || dt > 0.25 {
-		// first refresh, or back from a pause: start over
-		p.acc = 0
-		return 1, 1
-	}
-	if p.samples < 1000 {
-		p.samples++
-	}
-	alpha := 1 / float64(min(p.samples, 60))
-	if p.period == 0 {
-		p.period = dt
-	} else if dt < p.period*3 { // ignore stalls
-		p.period += (dt - p.period) * alpha
-	}
-
-	frameTime, speed := 1/nesFrameRate, 1.0
-	if p.samples >= 30 {
-		refresh := 1 / p.period
+// frameTimeFor returns the time between NES frames on a display with the
+// given refresh rate, and the resulting emulation speed relative to a real
+// NES. When the refresh rate is close to a multiple of the NES's (60, 120,
+// 240 Hz) the emulation runs exactly one frame per that many refreshes, so
+// frames do not drift against the display and each is shown equally long;
+// otherwise it runs at the NES's own rate.
+func frameTimeFor(refresh float64) (float64, float64) {
+	if refresh > 0 {
 		for k := 1; k <= 4; k++ {
 			if math.Abs(refresh/float64(k)-nesFrameRate)/nesFrameRate < lockTolerance {
-				// whole refreshes: count dt in refresh periods so timer
-				// jitter does not move frames between refreshes
-				dt = math.Round(dt/p.period) * p.period
-				frameTime = float64(k) * p.period
-				speed = (1 / nesFrameRate) / frameTime
-				break
+				frameTime := float64(k) / refresh
+				return frameTime, (1 / nesFrameRate) / frameTime
 			}
 		}
 	}
+	return 1 / nesFrameRate, 1
+}
 
-	p.acc += dt
-	n := 0
-	// a little slack, so a refresh that is a hair early still gets its frame
-	for p.acc >= frameTime*0.98 && n < maxFramesPerUpdate {
-		p.acc -= frameTime
-		n++
+// framePacer schedules NES frames on a fixed timeline: frame i is due at
+// start + i * frameTime. Scheduling from the start, rather than adding up
+// the time between wake-ups, keeps timer jitter from accumulating.
+type framePacer struct {
+	started   bool
+	start     float64
+	frameTime float64
+	count     int // frames run since start
+}
+
+// frames returns how many frames are due at time t (in seconds) and when
+// the next one will be.
+func (p *framePacer) frames(t, frameTime float64) (int, float64) {
+	if !p.started || frameTime != p.frameTime || t < p.start {
+		p.restart(t, frameTime)
 	}
-	if n == maxFramesPerUpdate {
-		p.acc = 0
+	due := int((t-p.start)/frameTime) + 1
+	n := max(due-p.count, 0)
+	if n > maxFramesPerUpdate {
+		// fell behind (or resumed after a pause): start a new timeline
+		p.restart(t, frameTime)
+		n = 1
 	}
-	return n, speed
+	p.count += n
+	return n, p.start + float64(p.count)*frameTime
+}
+
+func (p *framePacer) restart(t, frameTime float64) {
+	p.started, p.start, p.frameTime, p.count = true, t, frameTime, 0
 }
 
 // audioTarget is how many samples the audio queue should hold, about
-// 23 ms: enough to ride out a late refresh, little enough to keep sound
-// in step with the picture.
+// 23 ms: enough to ride out a late frame, little enough to keep sound in
+// step with the picture.
 const audioTarget = 1024
 
 // maxRateCorrection bounds the adjustment of the audio sample rate that
