@@ -35,6 +35,13 @@ type PPU struct {
 	nmiPrevious bool
 	nmiDelay    byte
 
+	// set when $2002 is read just before vblank starts: that frame's
+	// vblank flag and NMI are suppressed
+	suppressVBL bool
+
+	// whether rendering was enabled when the odd-frame dot skip is decided
+	skipOddDot bool
+
 	// background temporary variables
 	nameTableByte      byte
 	attributeTableByte byte
@@ -273,6 +280,18 @@ func (ppu *PPU) readStatus() byte {
 	if ppu.nmiOccurred {
 		result |= 1 << 7
 	}
+	// reading $2002 right around the start of vblank races with the flag
+	// being set: one dot before, the flag reads clear and is never set
+	// this frame; on the dot it is set or the next, it reads set but no
+	// NMI happens
+	if ppu.ScanLine == 241 {
+		switch ppu.Cycle {
+		case 0:
+			ppu.suppressVBL = true
+		case 1, 2:
+			ppu.nmiDelay = 0
+		}
+	}
 	ppu.nmiOccurred = false
 	ppu.nmiChange()
 	// w:                   = 0
@@ -440,15 +459,17 @@ func (ppu *PPU) copyY() {
 func (ppu *PPU) nmiChange() {
 	nmi := ppu.nmiOutput && ppu.nmiOccurred
 	if nmi && !ppu.nmiPrevious {
-		// TODO: this fixes some games but the delay shouldn't have to be so
-		// long, so the timings are off somewhere
-		ppu.nmiDelay = 15
+		ppu.nmiDelay = nmiDelayDots
 	}
 	ppu.nmiPrevious = nmi
 }
 
 func (ppu *PPU) setVerticalBlank() {
 	ppu.front, ppu.back = ppu.back, ppu.front
+	if ppu.suppressVBL {
+		ppu.suppressVBL = false
+		return
+	}
 	ppu.nmiOccurred = true
 	ppu.nmiChange()
 }
@@ -651,7 +672,10 @@ func (ppu *PPU) tick() {
 		}
 	}
 
-	if ppu.flagShowBackground != 0 || ppu.flagShowSprites != 0 {
+	if ppu.ScanLine == 261 && ppu.Cycle == skipCheckDot {
+		ppu.skipOddDot = ppu.flagShowBackground != 0 || ppu.flagShowSprites != 0
+	}
+	if ppu.skipOddDot {
 		if ppu.f == 1 && ppu.ScanLine == 261 && ppu.Cycle == 339 {
 			ppu.Cycle = 0
 			ppu.ScanLine = 0
@@ -742,3 +766,13 @@ func (ppu *PPU) Step() {
 		ppu.flagSpriteOverflow = 0
 	}
 }
+
+const (
+	// nmiDelayDots is how many PPU dots pass between the NMI condition
+	// becoming true and the CPU being signalled.
+	nmiDelayDots = 2
+
+	// skipCheckDot is the pre-render line dot on which the PPU decides
+	// whether rendering is enabled for the odd-frame dot skip.
+	skipCheckDot = 337
+)

@@ -8,6 +8,10 @@ import (
 	"path"
 )
 
+// ppuAccessDot is how many of the 3 PPU dots in a CPU cycle run before the
+// CPU's memory access in that cycle.
+const ppuAccessDot = 3
+
 type Console struct {
 	CPU         *CPU
 	APU         *APU
@@ -17,6 +21,9 @@ type Console struct {
 	Controller2 *Controller
 	Mapper      Mapper
 	RAM         []byte
+
+	// PPU dots already run during the current CPU step (see syncPPU)
+	ppuDots int
 }
 
 func NewConsole(path string) (*Console, error) {
@@ -28,7 +35,11 @@ func NewConsole(path string) (*Console, error) {
 	controller1 := NewController()
 	controller2 := NewController()
 	console := Console{
-		nil, nil, nil, cartridge, controller1, controller2, nil, ram}
+		Cartridge:   cartridge,
+		Controller1: controller1,
+		Controller2: controller2,
+		RAM:         ram,
+	}
 	mapper, err := NewMapper(&console)
 	if err != nil {
 		return nil, err
@@ -45,16 +56,31 @@ func (console *Console) Reset() {
 }
 
 func (console *Console) Step() int {
+	console.ppuDots = 0
 	cpuCycles := console.CPU.Step()
-	ppuCycles := cpuCycles * 3
-	for i := 0; i < ppuCycles; i++ {
-		console.PPU.Step()
-		console.Mapper.Step()
-	}
+	console.runPPU(cpuCycles * 3)
 	for i := 0; i < cpuCycles; i++ {
 		console.APU.Step()
 	}
 	return cpuCycles
+}
+
+// runPPU runs the PPU (and mapper) until it has done target dots in the
+// current CPU step.
+func (console *Console) runPPU(target int) {
+	for ; console.ppuDots < target; console.ppuDots++ {
+		console.PPU.Step()
+		console.Mapper.Step()
+	}
+}
+
+// syncPPU brings the PPU up to the CPU cycle on which the current
+// instruction accesses memory, so PPU register reads and writes see the
+// PPU state of that exact cycle rather than of the instruction's start.
+func (console *Console) syncPPU() {
+	cpu := console.CPU
+	cycle := int(cpu.accessCycle - cpu.stepStart)
+	console.runPPU(cycle*3 + ppuAccessDot)
 }
 
 func (console *Console) StepFrame() int {
