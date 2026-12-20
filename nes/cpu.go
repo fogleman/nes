@@ -169,7 +169,10 @@ type CPU struct {
 	N         byte   // negative flag
 	interrupt byte   // interrupt type to perform
 	stall     int    // number of cycles to stall
-	table     [256]func(*stepInfo)
+
+	stepStart   uint64 // Cycles at the start of the current Step
+	accessCycle uint64 // cycle on which the current instruction accesses data
+	table       [256]func(*stepInfo)
 }
 
 func NewCPU(console *Console) *CPU {
@@ -429,6 +432,7 @@ func (cpu *CPU) Step() int {
 	}
 
 	cycles := cpu.Cycles
+	cpu.stepStart = cycles
 
 	switch cpu.interrupt {
 	case interruptNMI:
@@ -485,6 +489,8 @@ func (cpu *CPU) Step() int {
 	if pageCrossed {
 		cpu.Cycles += uint64(instructionPageCycles[opcode])
 	}
+	// loads and stores access their operand on the instruction's last cycle
+	cpu.accessCycle = cpu.Cycles - 1
 	info := &stepInfo{address, cpu.PC, mode}
 	cpu.table[opcode](info)
 
