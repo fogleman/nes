@@ -69,6 +69,10 @@ func (view *MenuView) onPress(index int) {
 		view.i--
 	case nes.ButtonRight:
 		view.i++
+		// moving right past the last game wraps to the start of the row
+		if view.i < view.nx && view.nx*(view.j+view.scroll)+view.i >= len(view.paths) {
+			view.i = 0
+		}
 	default:
 		return
 	}
@@ -184,6 +188,13 @@ func (view *MenuView) clampSelection() {
 		view.scroll++
 	}
 	view.clampScroll(true)
+	// on a partly filled last row, snap to its last game instead of an empty cell
+	if n := len(view.paths); n > 0 {
+		row := view.nx * (view.j + view.scroll)
+		if row+view.i >= n {
+			view.i = max(n-1-row, 0)
+		}
+	}
 }
 
 func (view *MenuView) clampScroll(wrap bool) {
@@ -192,7 +203,8 @@ func (view *MenuView) clampScroll(wrap bool) {
 	if n%view.nx > 0 {
 		rows++
 	}
-	maxScroll := rows - view.ny
+	// with fewer rows than fit on screen there is nothing to scroll
+	maxScroll := max(rows-view.ny, 0)
 	if view.scroll < 0 {
 		if wrap {
 			view.scroll = maxScroll
@@ -209,6 +221,16 @@ func (view *MenuView) clampScroll(wrap bool) {
 		} else {
 			view.scroll = maxScroll
 			view.j = view.ny - 1
+		}
+	}
+	// keep the selection on a row that has games
+	if rows > 0 && view.j+view.scroll >= rows {
+		if wrap && view.j+view.scroll == rows {
+			// moved down past the last row: wrap to the top
+			view.scroll = 0
+			view.j = 0
+		} else {
+			view.j = rows - 1 - view.scroll
 		}
 	}
 }
