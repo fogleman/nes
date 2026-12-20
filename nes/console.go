@@ -2,6 +2,7 @@ package nes
 
 import (
 	"encoding/gob"
+	"fmt"
 	"image"
 	"image/color"
 	"os"
@@ -11,6 +12,10 @@ import (
 // ppuAccessDot is how many of the 3 PPU dots in a CPU cycle run before the
 // CPU's memory access in that cycle.
 const ppuAccessDot = 3
+
+// apuAccessCycle is how many APU cycles of a CPU cycle run before the
+// CPU's memory access in that cycle (0 or 1).
+const apuAccessCycle = 0
 
 type Console struct {
 	CPU         *CPU
@@ -22,8 +27,10 @@ type Console struct {
 	Mapper      Mapper
 	RAM         []byte
 
-	// PPU dots already run during the current CPU step (see syncPPU)
-	ppuDots int
+	// PPU dots and APU cycles already run during the current CPU step
+	// (see syncPPU and syncAPU)
+	ppuDots   int
+	apuCycles int
 }
 
 func NewConsole(path string) (*Console, error) {
@@ -47,6 +54,7 @@ func NewConsole(path string) (*Console, error) {
 	console.Mapper = mapper
 	console.CPU = NewCPU(&console)
 	console.APU = NewAPU(&console)
+	console.CPU.irqLine = console.APU.irqLine
 	console.PPU = NewPPU(&console)
 	return &console, nil
 }
@@ -57,11 +65,10 @@ func (console *Console) Reset() {
 
 func (console *Console) Step() int {
 	console.ppuDots = 0
+	console.apuCycles = 0
 	cpuCycles := console.CPU.Step()
 	console.runPPU(cpuCycles * 3)
-	for i := 0; i < cpuCycles; i++ {
-		console.APU.Step()
-	}
+	console.runAPU(cpuCycles)
 	return cpuCycles
 }
 
@@ -81,6 +88,22 @@ func (console *Console) syncPPU() {
 	cpu := console.CPU
 	cycle := int(cpu.accessCycle - cpu.stepStart)
 	console.runPPU(cycle*3 + ppuAccessDot)
+}
+
+// runAPU runs the APU until it has done target cycles in the current CPU
+// step.
+func (console *Console) runAPU(target int) {
+	for ; console.apuCycles < target; console.apuCycles++ {
+		console.APU.Step()
+	}
+}
+
+// syncAPU brings the APU up to the CPU cycle on which the current
+// instruction accesses memory, like syncPPU.
+func (console *Console) syncAPU() {
+	cpu := console.CPU
+	cycle := int(cpu.accessCycle - cpu.stepStart)
+	console.runAPU(cycle + apuAccessCycle)
 }
 
 func (console *Console) StepFrame() int {
@@ -147,7 +170,18 @@ func (console *Console) SaveState(filename string) error {
 	return console.Save(encoder)
 }
 
+// saveHeader starts every save state. Save states from before it existed
+// start with RAM instead and fail to decode it, so they are rejected
+// without changing the console.
+type saveHeader struct {
+	Version int
+}
+
+// saveVersion changes whenever the save state layout does.
+const saveVersion = 2
+
 func (console *Console) Save(encoder *gob.Encoder) error {
+	encoder.Encode(saveHeader{saveVersion})
 	encoder.Encode(console.RAM)
 	console.CPU.Save(encoder)
 	console.APU.Save(encoder)
@@ -168,6 +202,13 @@ func (console *Console) LoadState(filename string) error {
 }
 
 func (console *Console) Load(decoder *gob.Decoder) error {
+	var header saveHeader
+	if err := decoder.Decode(&header); err != nil {
+		return fmt.Errorf("unsupported save state: %w", err)
+	}
+	if header.Version != saveVersion {
+		return fmt.Errorf("unsupported save state version %d", header.Version)
+	}
 	decoder.Decode(&console.RAM)
 	console.CPU.Load(decoder)
 	console.APU.Load(decoder)
