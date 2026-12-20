@@ -66,7 +66,7 @@ func (m *SystemMenu) Open() {
 
 func (m *SystemMenu) Close() {
 	m.open = false
-	m.view.suppressInput = true
+	m.view.suppressHeldButtons()
 }
 
 func (m *SystemMenu) settings() *Settings {
