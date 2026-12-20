@@ -168,6 +168,7 @@ func (m *Mapper4) writeIRQReload(value byte) {
 
 func (m *Mapper4) writeIRQDisable(value byte) {
 	m.irqEnable = false
+	m.console.CPU.clearIRQ()
 }
 
 func (m *Mapper4) writeIRQEnable(value byte) {

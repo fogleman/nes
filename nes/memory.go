@@ -22,12 +22,10 @@ func (mem *cpuMemory) Read(address uint16) byte {
 	case address < 0x2000:
 		return mem.console.RAM[address%0x0800]
 	case address < 0x4000:
-		mem.console.syncPPU()
 		return mem.console.PPU.readRegister(0x2000 + address%8)
 	case address == 0x4014:
 		return mem.console.PPU.readRegister(address)
 	case address == 0x4015:
-		mem.console.syncAPU()
 		return mem.console.APU.readRegister(address)
 	case address == 0x4016:
 		return mem.console.Controller1.Read()
@@ -48,21 +46,17 @@ func (mem *cpuMemory) Write(address uint16, value byte) {
 	case address < 0x2000:
 		mem.console.RAM[address%0x0800] = value
 	case address < 0x4000:
-		mem.console.syncPPU()
 		mem.console.PPU.writeRegister(0x2000+address%8, value)
 	case address < 0x4014:
-		mem.console.syncAPU()
 		mem.console.APU.writeRegister(address, value)
 	case address == 0x4014:
-		mem.console.PPU.writeRegister(address, value)
+		// OAM DMA: performed by the CPU (see CPU.oamDMA)
 	case address == 0x4015:
-		mem.console.syncAPU()
 		mem.console.APU.writeRegister(address, value)
 	case address == 0x4016:
 		mem.console.Controller1.Write(value)
 		mem.console.Controller2.Write(value)
 	case address == 0x4017:
-		mem.console.syncAPU()
 		mem.console.APU.writeRegister(address, value)
 	case address < 0x6000:
 		// TODO: I/O registers

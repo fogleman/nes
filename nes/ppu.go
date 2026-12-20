@@ -277,9 +277,7 @@ func (ppu *PPU) readRegister(address uint16) byte {
 }
 
 func (ppu *PPU) writeRegister(address uint16, value byte) {
-	if address != 0x4014 {
-		ppu.setOpenBus(value, 0xFF)
-	}
+	ppu.setOpenBus(value, 0xFF)
 	switch address {
 	case 0x2000:
 		ppu.writeControl(value)
@@ -295,8 +293,6 @@ func (ppu *PPU) writeRegister(address uint16, value byte) {
 		ppu.writeAddress(value)
 	case 0x2007:
 		ppu.writeData(value)
-	case 0x4014:
-		ppu.writeDMA(value)
 	}
 }
 
@@ -440,20 +436,6 @@ func (ppu *PPU) writeData(value byte) {
 }
 
 // $4014: OAMDMA
-func (ppu *PPU) writeDMA(value byte) {
-	cpu := ppu.console.CPU
-	address := uint16(value) << 8
-	for i := 0; i < 256; i++ {
-		ppu.oamData[ppu.oamAddress] = cpu.Read(address)
-		ppu.oamAddress++
-		address++
-	}
-	cpu.stall += 513
-	if cpu.Cycles%2 == 1 {
-		cpu.stall++
-	}
-}
-
 // NTSC Timing Helper Functions
 
 func (ppu *PPU) incrementX() {
@@ -822,11 +804,11 @@ func (ppu *PPU) Step() {
 }
 
 const (
-	// nmiDelayDots is how many PPU dots pass between the NMI condition
-	// becoming true and the CPU being signalled.
-	nmiDelayDots = 2
-
 	// skipCheckDot is the pre-render line dot on which the PPU decides
 	// whether rendering is enabled for the odd-frame dot skip.
 	skipCheckDot = 337
 )
+
+// nmiDelayDots is how many PPU dots pass between the NMI condition
+// becoming true and the CPU being signalled.
+const nmiDelayDots = 2
