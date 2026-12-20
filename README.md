@@ -54,19 +54,28 @@ the rom file.
 
 ### Controls
 
-Joysticks are supported, although the button mapping is currently hard-coded.
-Keyboard controls are indicated below.
+Two players can play on one keyboard. The default keys are below; both
+players' keys can be changed in the in-game menu (Esc, then Controls) and
+are saved in `~/.nes/settings.json`.
 
-| Nintendo              | Emulator    |
-| --------------------- | ----------- |
-| Up, Down, Left, Right | Arrow Keys  |
-| Start                 | Enter       |
-| Select                | Right Shift |
-| A                     | Z           |
-| B                     | X           |
-| A (Turbo)             | A           |
-| B (Turbo)             | S           |
-| Reset                 | R           |
+| Nintendo              | Player 1    | Player 2 |
+| --------------------- | ----------- | -------- |
+| Up, Down, Left, Right | Arrow Keys  | I, K, J, L |
+| Start                 | Enter       | P        |
+| Select                | Right Shift | O        |
+| A                     | Z           | H        |
+| B                     | X           | G        |
+| A (Turbo)             | A           | U        |
+| B (Turbo)             | S           | Y        |
+
+Esc opens the in-game menu, R resets, Space takes a screenshot, 0-9 load
+a save state and Shift+0-9 save one. These keys cannot be rebound.
+
+Gamepads are supported: the first connected one is player 1's, the second
+player 2's. Controllers GLFW recognises (most Xbox, PlayStation, Switch Pro
+and 8BitDo pads) use their standard layout: the right face button is A and
+the bottom one B, like on a NES pad; the top and left face buttons are turbo
+A and B; Back/Share is Select. Holding both shoulder buttons opens the menu.
 
 ### Mappers
 

@@ -17,7 +17,6 @@ import (
 
 	"github.com/fogleman/nes/nes"
 	"github.com/go-gl/gl/v2.1/gl"
-	"github.com/go-gl/glfw/v3.3/glfw"
 )
 
 var homeDir string
@@ -50,67 +49,6 @@ func savePath(hash string, snapshot int) string {
 		return fmt.Sprintf("%s/.nes/save/%s-%d.dat", homeDir, hash, snapshot)
 	}
 	return fmt.Sprintf("%s/.nes/save/%s.dat", homeDir, hash)
-}
-
-func readKey(window *glfw.Window, key glfw.Key) bool {
-	return window.GetKey(key) == glfw.Press
-}
-
-func readKeys(window *glfw.Window, turbo bool) [8]bool {
-	var result [8]bool
-	result[nes.ButtonA] = readKey(window, glfw.KeyZ) || (turbo && readKey(window, glfw.KeyA))
-	result[nes.ButtonB] = readKey(window, glfw.KeyX) || (turbo && readKey(window, glfw.KeyS))
-	result[nes.ButtonSelect] = readKey(window, glfw.KeyRightShift)
-	result[nes.ButtonStart] = readKey(window, glfw.KeyEnter)
-	result[nes.ButtonUp] = readKey(window, glfw.KeyUp)
-	result[nes.ButtonDown] = readKey(window, glfw.KeyDown)
-	result[nes.ButtonLeft] = readKey(window, glfw.KeyLeft)
-	result[nes.ButtonRight] = readKey(window, glfw.KeyRight)
-	return result
-}
-
-func readJoystick(joy glfw.Joystick, turbo bool) [8]bool {
-	var result [8]bool
-	if !joy.Present() {
-		return result
-	}
-	joyname := joy.GetName()
-	axes := joy.GetAxes()
-	buttons := joy.GetButtons()
-	if joyname == "PLAYSTATION(R)3 Controller" {
-		result[nes.ButtonA] = buttons[14] == 1 || (turbo && buttons[2] == 1)
-		result[nes.ButtonB] = buttons[13] == 1 || (turbo && buttons[3] == 1)
-		result[nes.ButtonSelect] = buttons[0] == 1
-		result[nes.ButtonStart] = buttons[3] == 1
-		result[nes.ButtonUp] = buttons[4] == 1 || axes[1] < -0.5
-		result[nes.ButtonDown] = buttons[6] == 1 || axes[1] > 0.5
-		result[nes.ButtonLeft] = buttons[7] == 1 || axes[0] < -0.5
-		result[nes.ButtonRight] = buttons[5] == 1 || axes[0] > 0.5
-		return result
-	}
-	if len(buttons) < 8 {
-		return result
-	}
-	result[nes.ButtonA] = buttons[0] == 1 || (turbo && buttons[2] == 1)
-	result[nes.ButtonB] = buttons[1] == 1 || (turbo && buttons[3] == 1)
-	result[nes.ButtonSelect] = buttons[6] == 1
-	result[nes.ButtonStart] = buttons[7] == 1
-	result[nes.ButtonUp] = axes[1] < -0.5
-	result[nes.ButtonDown] = axes[1] > 0.5
-	result[nes.ButtonLeft] = axes[0] < -0.5
-	result[nes.ButtonRight] = axes[0] > 0.5
-	return result
-}
-
-func joystickReset(joy glfw.Joystick) bool {
-	if !joy.Present() {
-		return false
-	}
-	buttons := joy.GetButtons()
-	if len(buttons) < 6 {
-		return false
-	}
-	return buttons[4] == 1 && buttons[5] == 1
 }
 
 func combineButtons(a, b [8]bool) [8]bool {

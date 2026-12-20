@@ -52,10 +52,8 @@ func NewMenuView(director *Director, paths []string, dir string) View {
 
 func (view *MenuView) checkButtons() {
 	window := view.director.window
-	k1 := readKeys(window, false)
-	j1 := readJoystick(glfw.Joystick1, false)
-	j2 := readJoystick(glfw.Joystick2, false)
-	buttons := combineButtons(combineButtons(j1, j2), k1)
+	s := view.director.settings
+	buttons := combineButtons(playerButtons(window, s, 0, false), playerButtons(window, s, 1, false))
 	if view.waitRelease {
 		if buttons != ([8]bool{}) {
 			return

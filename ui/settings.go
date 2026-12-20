@@ -34,6 +34,8 @@ type Settings struct {
 	Volume   float64 `json:"volume"`
 	// CropOverscan hides the top and bottom 8 rows, which a TV cut off.
 	CropOverscan bool `json:"crop_overscan"`
+	// Keys are the keyboard bindings of players 1 and 2.
+	Keys [2]KeyBindings `json:"keys"`
 }
 
 func settingsPath() string {
@@ -41,7 +43,8 @@ func settingsPath() string {
 }
 
 func defaultSettings() *Settings {
-	return &Settings{Upscaler: UpscalerSharp, Effect: EffectNone, Volume: 1, CropOverscan: true}
+	return &Settings{Upscaler: UpscalerSharp, Effect: EffectNone, Volume: 1, CropOverscan: true,
+		Keys: defaultKeys}
 }
 
 // LoadSettings reads saved settings, falling back to defaults for a
