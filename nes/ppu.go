@@ -35,6 +35,10 @@ type PPU struct {
 	nmiPrevious bool
 	nmiDelay    byte
 
+	// frame on which each bit of the open bus latch (register) was last
+	// driven
+	openBusRefresh [8]uint64
+
 	// set when $2002 is read just before vblank starts: that frame's
 	// vblank flag and NMI are suppressed
 	suppressVBL bool
@@ -106,6 +110,7 @@ func (ppu *PPU) Save(encoder *gob.Encoder) error {
 	encoder.Encode(ppu.w)
 	encoder.Encode(ppu.f)
 	encoder.Encode(ppu.register)
+	encoder.Encode(ppu.openBusRefresh)
 	encoder.Encode(ppu.nmiOccurred)
 	encoder.Encode(ppu.nmiOutput)
 	encoder.Encode(ppu.nmiPrevious)
@@ -156,6 +161,7 @@ func (ppu *PPU) Load(decoder *gob.Decoder) error {
 	decoder.Decode(&ppu.w)
 	decoder.Decode(&ppu.f)
 	decoder.Decode(&ppu.register)
+	decoder.Decode(&ppu.openBusRefresh)
 	decoder.Decode(&ppu.nmiOccurred)
 	decoder.Decode(&ppu.nmiOutput)
 	decoder.Decode(&ppu.nmiPrevious)
@@ -216,20 +222,64 @@ func (ppu *PPU) writePalette(address uint16, value byte) {
 	ppu.paletteData[address] = value
 }
 
+// The PPU's data bus to the CPU keeps the last value driven on it (the
+// "open bus" latch). Reading a write-only register returns it. Each bit
+// decays to 0 if not refreshed for about 600 ms.
+const openBusDecayFrames = 36
+
+// setOpenBus drives the bits in mask of the open bus latch to value and
+// refreshes their decay timers.
+func (ppu *PPU) setOpenBus(value, mask byte) {
+	ppu.register = ppu.register&^mask | value&mask
+	for bit := range 8 {
+		if mask&(1<<bit) != 0 {
+			ppu.openBusRefresh[bit] = ppu.Frame
+		}
+	}
+}
+
+// openBus returns the latch after applying decay.
+func (ppu *PPU) openBus() byte {
+	for bit := range 8 {
+		if ppu.Frame-ppu.openBusRefresh[bit] > openBusDecayFrames {
+			ppu.register &^= 1 << bit
+		}
+	}
+	return ppu.register
+}
+
 func (ppu *PPU) readRegister(address uint16) byte {
 	switch address {
 	case 0x2002:
-		return ppu.readStatus()
+		// status in bits 7-5, open bus in bits 4-0
+		value := ppu.readStatus()&0xE0 | ppu.openBus()&0x1F
+		ppu.setOpenBus(value, 0xE0)
+		return value
 	case 0x2004:
-		return ppu.readOAMData()
+		value := ppu.readOAMData()
+		ppu.setOpenBus(value, 0xFF)
+		return value
 	case 0x2007:
-		return ppu.readData()
+		if ppu.v%0x4000 >= 0x3F00 {
+			// palette reads drive only the low 6 bits
+			value := ppu.readData()&0x3F | ppu.openBus()&0xC0
+			ppu.setOpenBus(value, 0x3F)
+			return value
+		}
+		value := ppu.readData()
+		ppu.setOpenBus(value, 0xFF)
+		return value
+	case 0x4014:
+		return 0
 	}
-	return 0
+	// write-only registers
+	return ppu.openBus()
 }
 
 func (ppu *PPU) writeRegister(address uint16, value byte) {
-	ppu.register = value
+	if address != 0x4014 {
+		ppu.setOpenBus(value, 0xFF)
+	}
 	switch address {
 	case 0x2000:
 		ppu.writeControl(value)
@@ -278,7 +328,7 @@ func (ppu *PPU) writeMask(value byte) {
 
 // $2002: PPUSTATUS
 func (ppu *PPU) readStatus() byte {
-	result := ppu.register & 0x1F
+	var result byte
 	result |= ppu.flagSpriteOverflow << 5
 	result |= ppu.flagSpriteZeroHit << 6
 	if ppu.nmiOccurred {
