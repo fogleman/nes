@@ -6,7 +6,6 @@ import (
 
 	"github.com/go-gl/gl/v2.1/gl"
 	"github.com/go-gl/glfw/v3.2/glfw"
-	"github.com/gordonklaus/portaudio"
 )
 
 const (
@@ -26,9 +25,6 @@ func init() {
 
 func Run(paths []string) {
 	// initialize audio
-	portaudio.Initialize()
-	defer portaudio.Terminate()
-
 	audio := NewAudio()
 	if err := audio.Start(); err != nil {
 		log.Fatalln(err)
