@@ -38,6 +38,9 @@ var screenPassCRC = map[string]uint32{
 func TestROMs(t *testing.T) {
 	var roms []string
 	filepath.Walk("testdata", func(path string, info os.FileInfo, err error) error {
+		if err == nil && info.IsDir() && info.Name() == "holy_mapperel" {
+			return filepath.SkipDir // these report on screen (TestHolyMapperel)
+		}
 		if err == nil && strings.HasSuffix(path, ".nes") {
 			rel, _ := filepath.Rel("testdata", path)
 			roms = append(roms, filepath.ToSlash(rel))
