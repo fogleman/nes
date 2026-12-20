@@ -63,6 +63,12 @@ type PPU struct {
 	spritePositions  [8]byte
 	spritePriorities [8]byte
 	spriteIndexes    [8]byte
+	spriteRows       [8]int // row of each found sprite, for the fetches
+	spriteLow        byte   // low pattern byte of the sprite being fetched
+
+	// busHook, if set, sees every address the PPU puts on its address
+	// bus (for mappers that watch it, like the MMC3's A12 counter)
+	busHook func(address uint16)
 
 	// $2000 PPUCTRL
 	flagNameTable       byte // 0: $2000; 1: $2400; 2: $2800; 3: $2C00
@@ -408,6 +414,7 @@ func (ppu *PPU) writeAddress(value byte) {
 		ppu.t = (ppu.t & 0xFF00) | uint16(value)
 		ppu.v = ppu.t
 		ppu.w = 0
+		ppu.idleAddress()
 	}
 }
 
@@ -428,6 +435,7 @@ func (ppu *PPU) readData() byte {
 	} else {
 		ppu.v += 32
 	}
+	ppu.idleAddress()
 	return value
 }
 
@@ -438,6 +446,19 @@ func (ppu *PPU) writeData(value byte) {
 		ppu.v += 1
 	} else {
 		ppu.v += 32
+	}
+	ppu.idleAddress()
+}
+
+// idleAddress puts v on the address bus, as the PPU does outside
+// rendering after v changes through $2006 or $2007.
+func (ppu *PPU) idleAddress() {
+	rendering := ppu.flagShowBackground != 0 || ppu.flagShowSprites != 0
+	if rendering && (ppu.ScanLine < 240 || ppu.ScanLine == 261) {
+		return
+	}
+	if ppu.busHook != nil {
+		ppu.busHook(ppu.v & 0x3FFF)
 	}
 }
 
@@ -629,9 +650,9 @@ func (ppu *PPU) renderPixel() {
 	ppu.back.SetRGBA(x, y, c)
 }
 
-func (ppu *PPU) fetchSpritePattern(i, row int) uint32 {
-	tile := ppu.oamData[i*4+1]
-	attributes := ppu.oamData[i*4+2]
+// spriteAddress returns the address of the low pattern byte of the given
+// row of a sprite.
+func (ppu *PPU) spriteAddress(tile, attributes byte, row int) uint16 {
 	var address uint16
 	if ppu.flagSpriteSize == 0 {
 		if attributes&0x80 == 0x80 {
@@ -651,9 +672,37 @@ func (ppu *PPU) fetchSpritePattern(i, row int) uint32 {
 		}
 		address = 0x1000*uint16(table) + uint16(tile)*16 + uint16(row)
 	}
+	return address
+}
+
+// fetchSprite does the PPU's sprite fetches for the next line on dots
+// 257-320: for each of the 8 slots two (garbage) nametable reads and the
+// two pattern bytes. Empty slots fetch tile $FF.
+func (ppu *PPU) fetchSprite() {
+	slot := (ppu.Cycle - 257) / 8
+	tile, attributes, row := byte(0xFF), byte(0), 0
+	if slot < ppu.spriteCount {
+		i := int(ppu.spriteIndexes[slot])
+		tile = ppu.oamData[i*4+1]
+		attributes = ppu.oamData[i*4+2]
+		row = ppu.spriteRows[slot]
+	}
+	switch (ppu.Cycle - 257) % 8 {
+	case 0, 2:
+		ppu.Read(0x2000 | ppu.v&0x0FFF)
+	case 4:
+		ppu.spriteLow = ppu.Read(ppu.spriteAddress(tile, attributes, row))
+	case 6:
+		high := ppu.Read(ppu.spriteAddress(tile, attributes, row) + 8)
+		if slot < ppu.spriteCount {
+			ppu.spritePatterns[slot] = spritePattern(attributes, ppu.spriteLow, high)
+		}
+	}
+}
+
+// spritePattern returns a sprite row's 8 pixels as 4-bit colours.
+func spritePattern(attributes, lowTileByte, highTileByte byte) uint32 {
 	a := (attributes & 3) << 2
-	lowTileByte := ppu.Read(address)
-	highTileByte := ppu.Read(address + 8)
 	var data uint32
 	for i := 0; i < 8; i++ {
 		var p1, p2 byte
@@ -691,7 +740,7 @@ func (ppu *PPU) evaluateSprites() {
 			continue
 		}
 		if count < 8 {
-			ppu.spritePatterns[count] = ppu.fetchSpritePattern(i, row)
+			ppu.spriteRows[count] = row
 			ppu.spritePositions[count] = x
 			ppu.spritePriorities[count] = (a >> 5) & 1
 			ppu.spriteIndexes[count] = byte(i)
@@ -809,6 +858,9 @@ func (ppu *PPU) Step() {
 				ppu.storeTileData()
 			}
 		}
+		if renderLine && (ppu.Cycle == 337 || ppu.Cycle == 339) {
+			ppu.Read(0x2000 | ppu.v&0x0FFF) // unused nametable fetches
+		}
 		if preLine && ppu.Cycle >= 280 && ppu.Cycle <= 304 {
 			ppu.copyY()
 		}
@@ -844,6 +896,9 @@ func (ppu *PPU) Step() {
 			} else {
 				ppu.spriteCount = 0
 			}
+		}
+		if renderLine && ppu.Cycle >= 257 && ppu.Cycle <= 320 {
+			ppu.fetchSprite()
 		}
 	}
 

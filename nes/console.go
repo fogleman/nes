@@ -46,6 +46,9 @@ func NewConsole(path string) (*Console, error) {
 		console.CPU.mapperCycle = m.cpuCycle
 	}
 	console.PPU = NewPPU(&console)
+	if m, ok := mapper.(ppuBusMapper); ok {
+		console.PPU.busHook = m.ppuBus
+	}
 	return &console, nil
 }
 

@@ -21,6 +21,12 @@ type cpuCycleMapper interface {
 	cpuCycle()
 }
 
+// ppuBusMapper is implemented by mappers that watch the PPU address bus;
+// ppuBus sees every address the PPU puts on it.
+type ppuBusMapper interface {
+	ppuBus(address uint16)
+}
+
 func NewMapper(console *Console) (Mapper, error) {
 	cartridge := console.Cartridge
 	switch cartridge.Mapper {

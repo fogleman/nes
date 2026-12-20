@@ -81,6 +81,9 @@ func NewPPUMemory(console *Console) Memory {
 
 func (mem *ppuMemory) Read(address uint16) byte {
 	address = address % 0x4000
+	if hook := mem.console.PPU.busHook; hook != nil {
+		hook(address)
+	}
 	switch {
 	case address < 0x2000:
 		return mem.console.Mapper.Read(address)
@@ -96,6 +99,9 @@ func (mem *ppuMemory) Read(address uint16) byte {
 
 func (mem *ppuMemory) Write(address uint16, value byte) {
 	address = address % 0x4000
+	if hook := mem.console.PPU.busHook; hook != nil {
+		hook(address)
+	}
 	switch {
 	case address < 0x2000:
 		mem.console.Mapper.Write(address, value)

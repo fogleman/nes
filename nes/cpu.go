@@ -464,6 +464,11 @@ func (cpu *CPU) clearIRQ() {
 	cpu.mapperIRQ = false
 }
 
+// mapperIRQDelayDots is how many PPU dots pass between a mapper raising
+// its IRQ line and the CPU seeing it. Tuned against
+// mmc3_test_2/4-scanline_timing, which passes only for this value.
+const mapperIRQDelayDots = 2
+
 // stepInfo contains information that the instruction functions use
 type stepInfo struct {
 	address uint16
@@ -500,7 +505,11 @@ func (cpu *CPU) write(address uint16, value byte) {
 }
 
 func (cpu *CPU) endCycle() {
-	cpu.console.runPPU(3 - ppuDotsBeforeAccess)
+	// the CPU sees the mapper's IRQ line as it was mapperIRQDelayDots
+	// dots before the sample
+	cpu.console.runPPU(3 - ppuDotsBeforeAccess - mapperIRQDelayDots)
+	mapperIRQ := cpu.mapperIRQ
+	cpu.console.runPPU(mapperIRQDelayDots)
 	cpu.Cycles++
 	// interrupt lines are sampled every cycle; an instruction acts on what
 	// was sampled one cycle before its end
@@ -510,7 +519,7 @@ func (cpu *CPU) endCycle() {
 		cpu.needNMI = true
 	}
 	cpu.prevRunIRQ = cpu.runIRQ
-	cpu.runIRQ = cpu.I == 0 && (cpu.mapperIRQ || (cpu.irqLine != nil && cpu.irqLine()))
+	cpu.runIRQ = cpu.I == 0 && (mapperIRQ || (cpu.irqLine != nil && cpu.irqLine()))
 	// the APU runs after the IRQ line is sampled, so an IRQ it raises in
 	// this cycle is seen in the next one (tuned against cpu_interrupts_v2)
 	cpu.console.APU.Step()
