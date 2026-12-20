@@ -46,6 +46,10 @@ type PPU struct {
 	// whether rendering was enabled when the odd-frame dot skip is decided
 	skipOddDot bool
 
+	// dot on which sprite evaluation sets the overflow flag on this
+	// scanline, or -1
+	overflowDot int
+
 	// background temporary variables
 	nameTableByte      byte
 	attributeTableByte byte
@@ -117,6 +121,7 @@ func (ppu *PPU) Save(encoder *gob.Encoder) error {
 	encoder.Encode(ppu.nmiDelay)
 	encoder.Encode(ppu.suppressVBL)
 	encoder.Encode(ppu.skipOddDot)
+	encoder.Encode(ppu.overflowDot)
 	encoder.Encode(ppu.nameTableByte)
 	encoder.Encode(ppu.attributeTableByte)
 	encoder.Encode(ppu.lowTileByte)
@@ -168,6 +173,7 @@ func (ppu *PPU) Load(decoder *gob.Decoder) error {
 	decoder.Decode(&ppu.nmiDelay)
 	decoder.Decode(&ppu.suppressVBL)
 	decoder.Decode(&ppu.skipOddDot)
+	decoder.Decode(&ppu.overflowDot)
 	decoder.Decode(&ppu.nameTableByte)
 	decoder.Decode(&ppu.attributeTableByte)
 	decoder.Decode(&ppu.lowTileByte)
@@ -694,9 +700,47 @@ func (ppu *PPU) evaluateSprites() {
 	}
 	if count > 8 {
 		count = 8
-		ppu.flagSpriteOverflow = 1
 	}
 	ppu.spriteCount = count
+}
+
+// overflowScanDot emulates the hardware's sprite evaluation over dots
+// 65-256 and returns the dot on which it sets the sprite overflow flag,
+// or -1. The flag becomes visible one dot after the scan's comparison
+// (tuned against sprite_overflow_tests/3.Timing, which passes for a
+// window of 6 dots; this is its middle). Checking a sprite's Y byte takes 2 dots, copying an in-range
+// sprite 8. After 8 sprites are found the hardware keeps scanning for
+// overflow but, due to a bug, increments both the sprite index n and the
+// byte index m, so it compares other bytes as if they were Y coordinates.
+func (ppu *PPU) overflowScanDot() int {
+	h := 8
+	if ppu.flagSpriteSize != 0 {
+		h = 16
+	}
+	inRange := func(y byte) bool {
+		row := ppu.ScanLine - int(y)
+		return row >= 0 && row < h
+	}
+	dot := 66
+	found := 0
+	n := 0
+	for ; n < 64 && found < 8; n++ {
+		if inRange(ppu.oamData[n*4]) {
+			found++
+			dot += 8
+		} else {
+			dot += 2
+		}
+	}
+	m := 0
+	for ; n < 64; n++ {
+		if inRange(ppu.oamData[n*4+m]) {
+			return dot
+		}
+		m = (m + 1) & 3 // the bug: m advances along with n
+		dot += 2
+	}
+	return -1
 }
 
 // tick updates Cycle, ScanLine and Frame counters
@@ -782,6 +826,17 @@ func (ppu *PPU) Step() {
 	}
 
 	// sprite logic
+	if ppu.Cycle == 1 {
+		ppu.overflowDot = -1
+	}
+	if renderingEnabled && visibleLine {
+		if ppu.Cycle == 65 {
+			ppu.overflowDot = ppu.overflowScanDot()
+		}
+		if ppu.Cycle == ppu.overflowDot {
+			ppu.flagSpriteOverflow = 1
+		}
+	}
 	if renderingEnabled {
 		if ppu.Cycle == 257 {
 			if visibleLine {

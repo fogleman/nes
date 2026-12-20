@@ -27,10 +27,7 @@ import (
 const testFrameLimit = 60 * 60 // one emulated minute
 
 // knownFailures maps a test ROM path to the result it currently gives.
-var knownFailures = map[string]string{
-	"sprite_overflow_tests/3.Timing.nes":  "fail 5",
-	"sprite_overflow_tests/4.Obscure.nes": "fail 2",
-}
+var knownFailures = map[string]string{}
 
 // screenPassCRC holds, for ROMs that only report on screen, the CRC-32 of
 // the screen they show when they pass.
