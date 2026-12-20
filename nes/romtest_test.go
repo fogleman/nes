@@ -28,11 +28,8 @@ const testFrameLimit = 60 * 60 // one emulated minute
 
 // knownFailures maps a test ROM path to the result it currently gives.
 var knownFailures = map[string]string{
-	"cpu_interrupts_v2/rom_singles/3-nmi_and_irq.nes":       "fail 1",
-	"cpu_interrupts_v2/rom_singles/4-irq_and_dma.nes":       "fail 1",
-	"cpu_interrupts_v2/rom_singles/5-branch_delays_irq.nes": "fail 1",
-	"sprite_overflow_tests/3.Timing.nes":                    "fail 5",
-	"sprite_overflow_tests/4.Obscure.nes":                   "fail 2",
+	"sprite_overflow_tests/3.Timing.nes":  "fail 5",
+	"sprite_overflow_tests/4.Obscure.nes": "fail 2",
 }
 
 // screenPassCRC holds, for ROMs that only report on screen, the CRC-32 of

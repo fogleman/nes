@@ -488,13 +488,17 @@ func (cpu *CPU) write(address uint16, value byte) {
 	cpu.Memory.Write(address, value)
 	cpu.endCycle()
 	if address == 0x4014 {
+		// the writing instruction already polled for interrupts; the DMA
+		// halts the CPU without changing that, so an interrupt raised
+		// during it is taken after the next instruction
+		nmi, irq := cpu.prevNeedNMI, cpu.prevRunIRQ
 		cpu.oamDMA(value)
+		cpu.prevNeedNMI, cpu.prevRunIRQ = nmi, irq
 	}
 }
 
 func (cpu *CPU) endCycle() {
 	cpu.console.runPPU(3 - ppuDotsBeforeAccess)
-	cpu.console.APU.Step()
 	cpu.Cycles++
 	// interrupt lines are sampled every cycle; an instruction acts on what
 	// was sampled one cycle before its end
@@ -505,14 +509,17 @@ func (cpu *CPU) endCycle() {
 	}
 	cpu.prevRunIRQ = cpu.runIRQ
 	cpu.runIRQ = cpu.I == 0 && (cpu.mapperIRQ || (cpu.irqLine != nil && cpu.irqLine()))
+	// the APU runs after the IRQ line is sampled, so an IRQ it raises in
+	// this cycle is seen in the next one (tuned against cpu_interrupts_v2)
+	cpu.console.APU.Step()
 }
 
 // oamDMA copies a page of CPU memory to sprite memory: the CPU halts for
-// one cycle (two if the DMA starts on an odd cycle), then does 256
-// read/write pairs.
+// one cycle, plus one more to align its reads with the APU's even
+// ("get") cycles, then does 256 read/write pairs: 513 or 514 cycles.
 func (cpu *CPU) oamDMA(page byte) {
 	cpu.read(cpu.PC)
-	if cpu.Cycles%2 == 1 {
+	if cpu.Cycles%2 == 0 {
 		cpu.read(cpu.PC)
 	}
 	address := uint16(page) << 8
