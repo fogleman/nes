@@ -29,6 +29,9 @@ uniform vec2 srcSize;
 uniform int effect;
 uniform int smoothing;
 uniform int colorize;
+// the shown part of the texture, as texture y coordinates
+uniform float top;
+uniform float bottom;
 varying vec2 uv;
 
 const float PI = 3.14159265;
@@ -76,20 +79,28 @@ vec3 sampleColor(vec2 coord) {
 	return texture2D(tex, coord).rgb;
 }
 
+// texCoord maps a position on the screen quad (0..1) to the texture
+vec2 texCoord(vec2 q) {
+	return vec2(q.x, top + q.y * (bottom - top));
+}
+
 void main() {
+	// q is the position on the screen quad, coord the texture coordinate
+	vec2 q = vec2(uv.x, (uv.y - top) / (bottom - top));
 	vec2 coord = uv;
 	vec3 col;
 
 	if (effect == 2) {
 		// CRT: curve the screen
-		vec2 cc = coord * 2.0 - 1.0;
+		vec2 cc = q * 2.0 - 1.0;
 		vec2 bend = abs(cc.yx) / vec2(5.0, 4.0);
 		cc = cc + cc * bend * bend;
-		coord = cc * 0.5 + 0.5;
-		if (coord.x < 0.0 || coord.x > 1.0 || coord.y < 0.0 || coord.y > 1.0) {
+		q = cc * 0.5 + 0.5;
+		if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0) {
 			gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
 			return;
 		}
+		coord = texCoord(q);
 	}
 
 	col = sampleColor(coord);
@@ -107,7 +118,7 @@ void main() {
 		vec3 mask = m < 1.0 ? vec3(1.0, 0.8, 0.8) : (m < 2.0 ? vec3(0.8, 1.0, 0.8) : vec3(0.8, 0.8, 1.0));
 		col *= mask;
 		// vignette
-		float v = 16.0 * coord.x * coord.y * (1.0 - coord.x) * (1.0 - coord.y);
+		float v = 16.0 * q.x * q.y * (1.0 - q.x) * (1.0 - q.y);
 		col *= pow(v, 0.2) * 1.3;
 	} else if (effect == 3) {
 		// LCD: thin dark grid between pixels
@@ -127,6 +138,8 @@ type Renderer struct {
 	effect    int32
 	smoothing int32
 	colorize  int32
+	top       int32
+	bottom    int32
 	tex       int32
 }
 
@@ -159,6 +172,8 @@ func NewRenderer() (*Renderer, error) {
 	r.effect = gl.GetUniformLocation(program, gl.Str("effect\x00"))
 	r.smoothing = gl.GetUniformLocation(program, gl.Str("smoothing\x00"))
 	r.colorize = gl.GetUniformLocation(program, gl.Str("colorize\x00"))
+	r.top = gl.GetUniformLocation(program, gl.Str("top\x00"))
+	r.bottom = gl.GetUniformLocation(program, gl.Str("bottom\x00"))
 	r.tex = gl.GetUniformLocation(program, gl.Str("tex\x00"))
 	return r, nil
 }
@@ -202,8 +217,11 @@ func (r *Renderer) Draw(window *glfw.Window, s *Settings) {
 			colorize = 1
 		}
 		gl.Uniform1i(r.colorize, colorize)
+		first, rows := visibleRows(s)
+		gl.Uniform1f(r.top, float32(first)/240)
+		gl.Uniform1f(r.bottom, float32(first+rows)/240)
 	}
-	drawBuffer(window)
+	drawBuffer(window, s)
 	if r != nil {
 		gl.UseProgram(0)
 	}

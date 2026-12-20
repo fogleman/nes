@@ -28,6 +28,7 @@ const (
 	itemUpscaler
 	itemEffect
 	itemColorize
+	itemOverscan
 	itemVolume
 	itemSave
 	itemLoad
@@ -145,6 +146,8 @@ func (m *SystemMenu) adjust(dir int) {
 		s.Effect = (s.Effect + dir + numEffects) % numEffects
 	case itemColorize:
 		s.Colorize = !s.Colorize
+	case itemOverscan:
+		s.CropOverscan = !s.CropOverscan
 	case itemVolume:
 		s.Volume = min(max(s.Volume+float64(dir)*0.1, 0), 1)
 	case itemSave, itemLoad:
@@ -164,7 +167,7 @@ func (m *SystemMenu) activate() {
 	switch m.selected {
 	case itemResume:
 		m.Close()
-	case itemUpscaler, itemEffect, itemColorize:
+	case itemUpscaler, itemEffect, itemColorize, itemOverscan:
 		m.adjust(1)
 	case itemSave:
 		v.save(m.slot)
@@ -201,6 +204,11 @@ func (m *SystemMenu) label(item menuItem) (string, string) {
 			return "Colorize", "On"
 		}
 		return "Colorize", "Off"
+	case itemOverscan:
+		if s.CropOverscan {
+			return "Crop overscan", "On"
+		}
+		return "Crop overscan", "Off"
 	case itemVolume:
 		return "Volume", fmt.Sprintf("%d%%", int(s.Volume*100+0.5))
 	case itemSave:
@@ -281,7 +289,8 @@ func (m *SystemMenu) Draw(window *glfw.Window) {
 	if m.dirty {
 		m.render()
 	}
-	x, y := screenExtents(window)
+	_, rows := visibleRows(m.settings())
+	x, y := screenExtents(window, rows)
 	gl.Enable(gl.BLEND)
 	// the menu image has premultiplied alpha
 	gl.BlendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
