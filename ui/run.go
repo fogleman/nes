@@ -50,6 +50,8 @@ func Run(paths []string, dir string) {
 		log.Fatalln(err)
 	}
 	window.MakeContextCurrent()
+	// no vsync: the main loop schedules frames itself (see Director.Run)
+	glfw.SwapInterval(0)
 
 	// initialize gl
 	if err := gl.Init(); err != nil {
