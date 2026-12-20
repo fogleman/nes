@@ -27,7 +27,12 @@ import (
 const testFrameLimit = 60 * 60 // one emulated minute
 
 // knownFailures maps a test ROM path to the result it currently gives.
-var knownFailures = map[string]string{}
+var knownFailures = map[string]string{
+	// tests the older MMC3 (revision A, as in Crystalis), whose IRQ differs
+	// when the counter is reloaded with 0; we emulate revision B
+	// (Super Mario Bros. 3, Mega Man 3), which 5-MMC3 tests
+	"mmc3_test_2/6-MMC3_alt.nes": "fail 2",
+}
 
 // screenPassCRC holds, for ROMs that only report on screen, the CRC-32 of
 // the screen they show when they pass.

@@ -17,7 +17,17 @@ type Mapper4 struct {
 	reload    byte
 	counter   byte
 	irqEnable bool
+
+	// A12 watching (not saved: it settles within a scanline)
+	dots   uint64 // PPU dots since power-on
+	a12    bool
+	a12Low uint64 // dot on which A12 last went low
 }
+
+// a12Filter is how many PPU dots A12 must stay low before a rise clocks
+// the counter. The MMC3 filters out the short drops between the pattern
+// fetches of a scanline; this is about 3 CPU cycles.
+const a12Filter = 10
 
 func NewMapper4(console *Console, txsrom bool) Mapper {
 	m := &Mapper4{board: newBoard(console), txsrom: txsrom}
@@ -52,27 +62,36 @@ func (m *Mapper4) Load(decoder *gob.Decoder) error {
 }
 
 func (m *Mapper4) Step() {
-	ppu := m.console.PPU
-	if ppu.Cycle != 280 { // TODO: this *should* be 260
-		return
-	}
-	if ppu.ScanLine > 239 && ppu.ScanLine < 261 {
-		return
-	}
-	if ppu.flagShowBackground == 0 && ppu.flagShowSprites == 0 {
-		return
-	}
-	m.HandleScanLine()
+	m.dots++
 }
 
-func (m *Mapper4) HandleScanLine() {
+// ppuBus clocks the scanline counter when PPU A12 rises after being low
+// for a while. With the usual setup (background tiles at $0000, sprites
+// at $1000) that happens once per line, on the first sprite fetch.
+func (m *Mapper4) ppuBus(address uint16) {
+	high := address&0x1000 != 0
+	switch {
+	case high && !m.a12:
+		if m.dots-m.a12Low >= a12Filter {
+			m.clockCounter()
+		}
+	case !high && m.a12:
+		m.a12Low = m.dots
+	}
+	m.a12 = high
+}
+
+// clockCounter is the MMC3's (revision B) counter clock: reload when zero
+// (or after a $C001 write), else decrement, then raise the IRQ if it is
+// zero and enabled.
+func (m *Mapper4) clockCounter() {
 	if m.counter == 0 {
 		m.counter = m.reload
 	} else {
 		m.counter--
-		if m.counter == 0 && m.irqEnable {
-			m.console.CPU.triggerIRQ()
-		}
+	}
+	if m.counter == 0 && m.irqEnable {
+		m.console.CPU.triggerIRQ()
 	}
 }
 

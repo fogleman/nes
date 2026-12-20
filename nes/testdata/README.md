@@ -12,6 +12,10 @@ author's documentation in the source repository for details.
 Not included: `cpu_dummy_reads` (reports only on screen; the same check is
 covered by `instr_misc/03-dummy_reads`).
 
+`mmc3_test_2/` (blargg, same source) tests the MMC3 scanline counter and
+IRQ. `6-MMC3_alt` tests the older revision A chip and is a known failure:
+the emulator implements revision B, like most games' chips.
+
 ## Holy Mapperel
 
 `holy_mapperel/` holds the test ROMs of Holy Mapperel v0.02 by Damian
