@@ -1,80 +1,62 @@
 package nes
 
-import (
-	"encoding/gob"
-	"fmt"
-	"log"
-)
+import "encoding/gob"
 
+// Mapper40 is the NTDEC 2722 (SMB2j pirate): fixed 8 KiB PRG banks 6 at
+// $6000, 4, 5 and 7, a switchable bank at $C000 and an IRQ 4096 CPU
+// cycles after it is enabled.
 type Mapper40 struct {
-	*Cartridge
-	console *Console
-	bank    int
-	cycles  int
+	board
+	cycles int // CPU cycles since the IRQ was enabled, or -1 if disabled
 }
 
-func NewMapper40(console *Console, cartridge *Cartridge) Mapper {
-	return &Mapper40{cartridge, console, 0, 0}
+func NewMapper40(console *Console) Mapper {
+	m := &Mapper40{board: newBoard(console)}
+	m.setPRG8(0, 4)
+	m.setPRG8(1, 5)
+	m.setPRG8(2, 0)
+	m.setPRG8(3, 7)
+	return m
 }
 
 func (m *Mapper40) Save(encoder *gob.Encoder) error {
-	encoder.Encode(m.bank)
-	encoder.Encode(m.cycles)
-	return nil
+	m.board.Save(encoder)
+	return encoder.Encode(m.cycles)
 }
 
 func (m *Mapper40) Load(decoder *gob.Decoder) error {
-	decoder.Decode(&m.bank)
-	decoder.Decode(&m.cycles)
-	return nil
+	m.board.Load(decoder)
+	return decoder.Decode(&m.cycles)
 }
 
-func (m *Mapper40) Step() {
+func (m *Mapper40) cpuCycle() {
 	if m.cycles < 0 {
 		return
 	}
 	m.cycles++
-	if m.cycles%(4096*3) == 0 {
+	if m.cycles == 4096 {
 		m.cycles = 0
 		m.console.CPU.triggerIRQ()
 	}
 }
 
 func (m *Mapper40) Read(address uint16) byte {
-	switch {
-	case address < 0x2000:
-		return m.CHR[address]
-	case address >= 0x6000 && address < 0x8000:
-		return m.PRG[address-0x6000+0x2000*6]
-	case address >= 0x8000 && address < 0xa000:
-		return m.PRG[address-0x8000+0x2000*4]
-	case address >= 0xa000 && address < 0xc000:
-		return m.PRG[address-0xa000+0x2000*5]
-	case address >= 0xc000 && address < 0xe000:
-		return m.PRG[address-0xc000+0x2000*uint16(m.bank)]
-	case address >= 0xe000:
-		return m.PRG[address-0xe000+0x2000*7]
-	default:
-		log.Fatalf("unhandled mapper40 read at address: 0x%04X", address)
+	if address >= 0x6000 && address < 0x8000 {
+		return m.PRG[bankOffset(6, 0x2000, len(m.PRG))+int(address&0x1FFF)]
 	}
-	return 0
+	return m.board.Read(address)
 }
 
 func (m *Mapper40) Write(address uint16, value byte) {
 	switch {
-	case address < 0x2000:
-		if m.CHRRAM { // CHR-ROM is read-only
-			m.CHR[address] = value
-		}
-	case address >= 0x8000 && address < 0xa000:
+	case address < 0x8000:
+		m.board.Write(address, value)
+	case address < 0xA000:
 		m.cycles = -1
 		m.console.CPU.clearIRQ()
-	case address >= 0xa000 && address < 0xc000:
+	case address < 0xC000:
 		m.cycles = 0
-	case address >= 0xe000:
-		m.bank = int(value)
-	default:
-		// log.Fatalf("unhandled mapper40 write at address: 0x%04X", address)
-		fmt.Printf("unhandled mapper40 write at address: 0x%04X\n", address)
+	case address >= 0xE000:
+		m.setPRG8(2, int(value&7))
 	}
 }

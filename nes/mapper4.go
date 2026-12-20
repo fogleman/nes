@@ -1,57 +1,54 @@
 package nes
 
-import (
-	"encoding/gob"
-	"log"
-)
+import "encoding/gob"
 
+// Mapper4 is the MMC3 (TxROM boards), and with txsrom set mapper 118
+// (TxSROM), where bit 7 of the CHR bank registers selects the nametable
+// page instead of the mirroring register.
+// https://www.nesdev.org/wiki/MMC3
 type Mapper4 struct {
-	*Cartridge
-	console    *Console
-	register   byte
-	registers  [8]byte
-	prgMode    byte
-	chrMode    byte
-	prgOffsets [4]int
-	chrOffsets [8]int
-	reload     byte
-	counter    byte
-	irqEnable  bool
+	board
+	txsrom    bool
+	protect   bool // honor PRG RAM protection ($A001); NES 2.0 headers only
+	register  byte
+	registers [8]byte
+	prgMode   byte
+	chrMode   byte
+	reload    byte
+	counter   byte
+	irqEnable bool
 }
 
-func NewMapper4(console *Console, cartridge *Cartridge) Mapper {
-	m := Mapper4{Cartridge: cartridge, console: console}
-	m.prgOffsets[0] = m.prgBankOffset(0)
-	m.prgOffsets[1] = m.prgBankOffset(1)
-	m.prgOffsets[2] = m.prgBankOffset(-2)
-	m.prgOffsets[3] = m.prgBankOffset(-1)
-	return &m
+func NewMapper4(console *Console, txsrom bool) Mapper {
+	m := &Mapper4{board: newBoard(console), txsrom: txsrom}
+	// MMC6 games (StarTropics) use $A001 differently and are mapper 4 in
+	// iNES headers, so protection is only emulated for NES 2.0 headers
+	m.protect = console.Cartridge.NES2
+	m.registers = [8]byte{0, 2, 4, 5, 6, 7, 0, 1}
+	m.update()
+	return m
 }
 
 func (m *Mapper4) Save(encoder *gob.Encoder) error {
+	m.board.Save(encoder)
 	encoder.Encode(m.register)
 	encoder.Encode(m.registers)
 	encoder.Encode(m.prgMode)
 	encoder.Encode(m.chrMode)
-	encoder.Encode(m.prgOffsets)
-	encoder.Encode(m.chrOffsets)
 	encoder.Encode(m.reload)
 	encoder.Encode(m.counter)
-	encoder.Encode(m.irqEnable)
-	return nil
+	return encoder.Encode(m.irqEnable)
 }
 
 func (m *Mapper4) Load(decoder *gob.Decoder) error {
+	m.board.Load(decoder)
 	decoder.Decode(&m.register)
 	decoder.Decode(&m.registers)
 	decoder.Decode(&m.prgMode)
 	decoder.Decode(&m.chrMode)
-	decoder.Decode(&m.prgOffsets)
-	decoder.Decode(&m.chrOffsets)
 	decoder.Decode(&m.reload)
 	decoder.Decode(&m.counter)
-	decoder.Decode(&m.irqEnable)
-	return nil
+	return decoder.Decode(&m.irqEnable)
 }
 
 func (m *Mapper4) Step() {
@@ -79,159 +76,80 @@ func (m *Mapper4) HandleScanLine() {
 	}
 }
 
-func (m *Mapper4) Read(address uint16) byte {
-	switch {
-	case address < 0x2000:
-		bank := address / 0x0400
-		offset := address % 0x0400
-		return m.CHR[m.chrOffsets[bank]+int(offset)]
-	case address >= 0x8000:
-		address = address - 0x8000
-		bank := address / 0x2000
-		offset := address % 0x2000
-		return m.PRG[m.prgOffsets[bank]+int(offset)]
-	case address >= 0x6000:
-		return m.SRAM[int(address)-0x6000]
-	default:
-		log.Fatalf("unhandled mapper4 read at address: 0x%04X", address)
-	}
-	return 0
-}
-
 func (m *Mapper4) Write(address uint16, value byte) {
+	if address < 0x8000 {
+		m.board.Write(address, value)
+		return
+	}
+	even := address&1 == 0
 	switch {
-	case address < 0x2000:
-		bank := address / 0x0400
-		offset := address % 0x0400
-		if m.CHRRAM { // CHR-ROM is read-only
-			m.CHR[m.chrOffsets[bank]+int(offset)] = value
+	case address < 0xA000 && even: // bank select
+		m.prgMode = (value >> 6) & 1
+		m.chrMode = (value >> 7) & 1
+		m.register = value & 7
+		m.update()
+	case address < 0xA000: // bank data
+		m.registers[m.register] = value
+		m.update()
+	case address < 0xC000 && even: // mirroring
+		if !m.txsrom && m.Mirror != MirrorFour {
+			if value&1 == 0 {
+				m.setMirror(MirrorVertical)
+			} else {
+				m.setMirror(MirrorHorizontal)
+			}
 		}
-	case address >= 0x8000:
-		m.writeRegister(address, value)
-	case address >= 0x6000:
-		m.SRAM[int(address)-0x6000] = value
+	case address < 0xC000: // PRG RAM enable and write protect
+		if m.protect {
+			enabled := value&0x80 != 0
+			m.setWRAMEnabled(enabled, enabled && value&0x40 == 0)
+		}
+	case address < 0xE000 && even:
+		m.reload = value
+	case address < 0xE000:
+		m.counter = 0
+	case even:
+		m.irqEnable = false
+		m.console.CPU.clearIRQ()
 	default:
-		log.Fatalf("unhandled mapper4 write at address: 0x%04X", address)
+		m.irqEnable = true
 	}
 }
 
-func (m *Mapper4) writeRegister(address uint16, value byte) {
-	switch {
-	case address <= 0x9FFF && address%2 == 0:
-		m.writeBankSelect(value)
-	case address <= 0x9FFF && address%2 == 1:
-		m.writeBankData(value)
-	case address <= 0xBFFF && address%2 == 0:
-		m.writeMirror(value)
-	case address <= 0xBFFF && address%2 == 1:
-		m.writeProtect(value)
-	case address <= 0xDFFF && address%2 == 0:
-		m.writeIRQLatch(value)
-	case address <= 0xDFFF && address%2 == 1:
-		m.writeIRQReload(value)
-	case address <= 0xFFFF && address%2 == 0:
-		m.writeIRQDisable(value)
-	case address <= 0xFFFF && address%2 == 1:
-		m.writeIRQEnable(value)
+func (m *Mapper4) update() {
+	r := m.registers
+	if m.prgMode == 0 {
+		m.setPRG8(0, int(r[6]))
+		m.setPRG8(2, -2)
+	} else {
+		m.setPRG8(0, -2)
+		m.setPRG8(2, int(r[6]))
 	}
-}
+	m.setPRG8(1, int(r[7]))
+	m.setPRG8(3, -1)
 
-func (m *Mapper4) writeBankSelect(value byte) {
-	m.prgMode = (value >> 6) & 1
-	m.chrMode = (value >> 7) & 1
-	m.register = value & 7
-	m.updateOffsets()
-}
-
-func (m *Mapper4) writeBankData(value byte) {
-	m.registers[m.register] = value
-	m.updateOffsets()
-}
-
-func (m *Mapper4) writeMirror(value byte) {
-	switch value & 1 {
-	case 0:
-		m.Cartridge.Mirror = MirrorVertical
-	case 1:
-		m.Cartridge.Mirror = MirrorHorizontal
+	// the two 2 KiB banks (R0, R1) and four 1 KiB banks (R2-R5) swap
+	// pattern tables in CHR mode 1
+	low, high := 0, 4
+	if m.chrMode == 1 {
+		low, high = 4, 0
 	}
-}
-
-func (m *Mapper4) writeProtect(value byte) {
-}
-
-func (m *Mapper4) writeIRQLatch(value byte) {
-	m.reload = value
-}
-
-func (m *Mapper4) writeIRQReload(value byte) {
-	m.counter = 0
-}
-
-func (m *Mapper4) writeIRQDisable(value byte) {
-	m.irqEnable = false
-	m.console.CPU.clearIRQ()
-}
-
-func (m *Mapper4) writeIRQEnable(value byte) {
-	m.irqEnable = true
-}
-
-func (m *Mapper4) prgBankOffset(index int) int {
-	if index >= 0x80 {
-		index -= 0x100
+	m.setCHR1(low+0, int(r[0]&0xFE))
+	m.setCHR1(low+1, int(r[0]|1))
+	m.setCHR1(low+2, int(r[1]&0xFE))
+	m.setCHR1(low+3, int(r[1]|1))
+	for i := range 4 {
+		m.setCHR1(high+i, int(r[2+i]))
 	}
-	index %= len(m.PRG) / 0x2000
-	offset := index * 0x2000
-	if offset < 0 {
-		offset += len(m.PRG)
-	}
-	return offset
-}
 
-func (m *Mapper4) chrBankOffset(index int) int {
-	if index >= 0x80 {
-		index -= 0x100
-	}
-	index %= len(m.CHR) / 0x0400
-	offset := index * 0x0400
-	if offset < 0 {
-		offset += len(m.CHR)
-	}
-	return offset
-}
-
-func (m *Mapper4) updateOffsets() {
-	switch m.prgMode {
-	case 0:
-		m.prgOffsets[0] = m.prgBankOffset(int(m.registers[6]))
-		m.prgOffsets[1] = m.prgBankOffset(int(m.registers[7]))
-		m.prgOffsets[2] = m.prgBankOffset(-2)
-		m.prgOffsets[3] = m.prgBankOffset(-1)
-	case 1:
-		m.prgOffsets[0] = m.prgBankOffset(-2)
-		m.prgOffsets[1] = m.prgBankOffset(int(m.registers[7]))
-		m.prgOffsets[2] = m.prgBankOffset(int(m.registers[6]))
-		m.prgOffsets[3] = m.prgBankOffset(-1)
-	}
-	switch m.chrMode {
-	case 0:
-		m.chrOffsets[0] = m.chrBankOffset(int(m.registers[0] & 0xFE))
-		m.chrOffsets[1] = m.chrBankOffset(int(m.registers[0] | 0x01))
-		m.chrOffsets[2] = m.chrBankOffset(int(m.registers[1] & 0xFE))
-		m.chrOffsets[3] = m.chrBankOffset(int(m.registers[1] | 0x01))
-		m.chrOffsets[4] = m.chrBankOffset(int(m.registers[2]))
-		m.chrOffsets[5] = m.chrBankOffset(int(m.registers[3]))
-		m.chrOffsets[6] = m.chrBankOffset(int(m.registers[4]))
-		m.chrOffsets[7] = m.chrBankOffset(int(m.registers[5]))
-	case 1:
-		m.chrOffsets[0] = m.chrBankOffset(int(m.registers[2]))
-		m.chrOffsets[1] = m.chrBankOffset(int(m.registers[3]))
-		m.chrOffsets[2] = m.chrBankOffset(int(m.registers[4]))
-		m.chrOffsets[3] = m.chrBankOffset(int(m.registers[5]))
-		m.chrOffsets[4] = m.chrBankOffset(int(m.registers[0] & 0xFE))
-		m.chrOffsets[5] = m.chrBankOffset(int(m.registers[0] | 0x01))
-		m.chrOffsets[6] = m.chrBankOffset(int(m.registers[1] & 0xFE))
-		m.chrOffsets[7] = m.chrBankOffset(int(m.registers[1] | 0x01))
+	if m.txsrom {
+		// each nametable uses bit 7 of the bank mapped at the same
+		// offset in pattern table 0
+		if m.chrMode == 0 {
+			a, b := r[0]>>7, r[1]>>7
+			m.setNameTables(a, a, b, b)
+		} else {
+			m.setNameTables(r[2]>>7, r[3]>>7, r[4]>>7, r[5]>>7)
+		}
 	}
 }

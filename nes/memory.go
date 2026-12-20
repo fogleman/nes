@@ -31,11 +31,11 @@ func (mem *cpuMemory) Read(address uint16) byte {
 		return mem.console.Controller1.Read() | mem.console.CPU.bus&0xE0
 	case address == 0x4017:
 		return mem.console.Controller2.Read() | mem.console.CPU.bus&0xE0
-	case address < 0x6000:
+	case address < 0x4020:
 		// write-only APU registers, $4014 and unmapped space: open bus,
 		// the last value on the CPU's data bus
 		return mem.console.CPU.bus
-	case address >= 0x6000:
+	case address >= 0x4020:
 		return mem.console.Mapper.Read(address)
 	default:
 		log.Fatalf("unhandled cpu memory read at address: 0x%04X", address)
@@ -60,9 +60,9 @@ func (mem *cpuMemory) Write(address uint16, value byte) {
 		mem.console.Controller2.Write(value)
 	case address == 0x4017:
 		mem.console.APU.writeRegister(address, value)
-	case address < 0x6000:
-		// TODO: I/O registers
-	case address >= 0x6000:
+	case address < 0x4020:
+		// unused APU test registers
+	case address >= 0x4020:
 		mem.console.Mapper.Write(address, value)
 	default:
 		log.Fatalf("unhandled cpu memory write at address: 0x%04X", address)
@@ -85,8 +85,7 @@ func (mem *ppuMemory) Read(address uint16) byte {
 	case address < 0x2000:
 		return mem.console.Mapper.Read(address)
 	case address < 0x3F00:
-		mode := mem.console.Cartridge.Mirror
-		return mem.console.PPU.nameTableData[MirrorAddress(mode, address)%2048]
+		return mem.console.PPU.nameTableData[mem.console.Cartridge.nameTableIndex(address)]
 	case address < 0x4000:
 		return mem.console.PPU.readPalette(address % 32)
 	default:
@@ -101,8 +100,7 @@ func (mem *ppuMemory) Write(address uint16, value byte) {
 	case address < 0x2000:
 		mem.console.Mapper.Write(address, value)
 	case address < 0x3F00:
-		mode := mem.console.Cartridge.Mirror
-		mem.console.PPU.nameTableData[MirrorAddress(mode, address)%2048] = value
+		mem.console.PPU.nameTableData[mem.console.Cartridge.nameTableIndex(address)] = value
 	case address < 0x4000:
 		mem.console.PPU.writePalette(address%32, value)
 	default:
@@ -117,7 +115,8 @@ const (
 	MirrorVertical   = 1
 	MirrorSingle0    = 2
 	MirrorSingle1    = 3
-	MirrorFour       = 4
+	MirrorFour       = 4 // four-screen: 4 KiB of nametable memory on the cartridge
+	MirrorCustom     = 5 // per-nametable mapping in Cartridge.NameTables
 )
 
 var MirrorLookup = [...][4]uint16{
