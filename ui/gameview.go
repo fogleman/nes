@@ -18,11 +18,19 @@ type GameView struct {
 	texture  uint32
 	record   bool
 	frames   []image.Image
+	menu     *SystemMenu
+
+	// ignore held buttons after the menu closes, so the key that closed
+	// it (e.g. Enter = Start) does not reach the game
+	suppressInput bool
+	resetHeld     bool
 }
 
 func NewGameView(director *Director, console *nes.Console, title, hash string) View {
-	texture := createTexture()
-	return &GameView{director, console, title, hash, texture, false, nil}
+	view := &GameView{director: director, console: console, title: title, hash: hash}
+	view.texture = createTexture()
+	view.menu = NewSystemMenu(view)
+	return view
 }
 
 func (view *GameView) load(snapshot int) {
@@ -61,6 +69,7 @@ func (view *GameView) Enter() {
 }
 
 func (view *GameView) Exit() {
+	view.menu.open = false
 	view.director.window.SetKeyCallback(nil)
 	view.console.SetAudioChannel(nil)
 	view.console.SetAudioSampleRate(0)
@@ -73,20 +82,30 @@ func (view *GameView) Update(t, dt float64) {
 	}
 	window := view.director.window
 	console := view.console
-	if joystickReset(glfw.Joystick1) {
-		view.director.ShowMenu()
+	// the controller reset combo toggles the system menu
+	reset := joystickReset(glfw.Joystick1) || joystickReset(glfw.Joystick2)
+	if reset && !view.resetHeld {
+		view.toggleMenu()
 	}
-	if joystickReset(glfw.Joystick2) {
-		view.director.ShowMenu()
+	view.resetHeld = reset
+
+	if view.menu.open {
+		// paused: keep showing the last frame under the menu
+		view.menu.pollJoysticks()
+		gl.BindTexture(gl.TEXTURE_2D, view.texture)
+		view.director.renderer.Draw(window, view.director.settings)
+		gl.BindTexture(gl.TEXTURE_2D, 0)
+		if view.menu.open {
+			view.menu.Draw(window)
+		}
+		return
 	}
-	if readKey(window, glfw.KeyEscape) {
-		view.director.ShowMenu()
-	}
-	updateControllers(window, console)
+
+	view.updateControllers()
 	console.StepSeconds(dt)
 	gl.BindTexture(gl.TEXTURE_2D, view.texture)
 	setTexture(console.Buffer())
-	drawBuffer(view.director.window)
+	view.director.renderer.Draw(window, view.director.settings)
 	gl.BindTexture(gl.TEXTURE_2D, 0)
 	if view.record {
 		view.frames = append(view.frames, copyImage(console.Buffer()))
@@ -95,6 +114,16 @@ func (view *GameView) Update(t, dt float64) {
 
 func (view *GameView) onKey(window *glfw.Window,
 	key glfw.Key, scancode int, action glfw.Action, mods glfw.ModifierKey) {
+	if view.menu.open {
+		if action == glfw.Press || action == glfw.Repeat {
+			view.menu.onKey(key, action == glfw.Repeat)
+		}
+		return
+	}
+	if action == glfw.Press && key == glfw.KeyEscape {
+		view.toggleMenu()
+		return
+	}
 	if action == glfw.Press {
 		if key >= glfw.Key0 && key <= glfw.Key9 {
 			snapshot := int(key - glfw.Key0)
@@ -121,7 +150,17 @@ func (view *GameView) onKey(window *glfw.Window,
 	}
 }
 
-func drawBuffer(window *glfw.Window) {
+func (view *GameView) toggleMenu() {
+	if view.menu.open {
+		view.menu.Close()
+	} else {
+		view.menu.Open()
+	}
+}
+
+// screenExtents returns the half-size, in normalized device coordinates,
+// of the largest 256x240 area that fits the window.
+func screenExtents(window *glfw.Window) (float32, float32) {
 	w, h := window.GetFramebufferSize()
 	s1 := float32(w) / 256
 	s2 := float32(h) / 240
@@ -134,6 +173,15 @@ func drawBuffer(window *glfw.Window) {
 		x = f
 		y = f * s1 / s2
 	}
+	return x, y
+}
+
+func drawBuffer(window *glfw.Window) {
+	drawQuad(screenExtents(window))
+}
+
+// drawQuad draws the bound texture over the centered area (-x,-y)..(x,y).
+func drawQuad(x, y float32) {
 	gl.Begin(gl.QUADS)
 	gl.TexCoord2f(0, 1)
 	gl.Vertex2f(-x, -y)
@@ -146,11 +194,19 @@ func drawBuffer(window *glfw.Window) {
 	gl.End()
 }
 
-func updateControllers(window *glfw.Window, console *nes.Console) {
+func (view *GameView) updateControllers() {
+	window := view.director.window
+	console := view.console
 	turbo := console.PPU.Frame%6 < 3
-	k1 := readKeys(window, turbo)
-	j1 := readJoystick(glfw.Joystick1, turbo)
-	j2 := readJoystick(glfw.Joystick2, turbo)
-	console.SetButtons1(combineButtons(k1, j1))
-	console.SetButtons2(j2)
+	b1 := combineButtons(readKeys(window, turbo), readJoystick(glfw.Joystick1, turbo))
+	b2 := readJoystick(glfw.Joystick2, turbo)
+	if view.suppressInput {
+		if b1 != ([8]bool{}) || b2 != ([8]bool{}) {
+			b1, b2 = [8]bool{}, [8]bool{}
+		} else {
+			view.suppressInput = false
+		}
+	}
+	console.SetButtons1(b1)
+	console.SetButtons2(b2)
 }

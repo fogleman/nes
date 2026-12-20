@@ -17,15 +17,23 @@ type View interface {
 type Director struct {
 	window    *glfw.Window
 	audio     *Audio
+	settings  *Settings
+	renderer  *Renderer
 	view      View
 	menuView  View
 	timestamp float64
 }
 
-func NewDirector(window *glfw.Window, audio *Audio) *Director {
+func NewDirector(window *glfw.Window, audio *Audio, settings *Settings) *Director {
 	director := Director{}
 	director.window = window
 	director.audio = audio
+	director.settings = settings
+	renderer, err := NewRenderer()
+	if err != nil {
+		log.Println("shaders unavailable:", err)
+	}
+	director.renderer = renderer
 	return &director
 }
 

@@ -31,6 +31,9 @@ func Run(paths []string) {
 	}
 	defer audio.Stop()
 
+	settings := LoadSettings()
+	audio.SetVolume(settings.Volume)
+
 	// initialize glfw
 	if err := glfw.Init(); err != nil {
 		log.Fatalln(err)
@@ -53,6 +56,6 @@ func Run(paths []string) {
 	gl.Enable(gl.TEXTURE_2D)
 
 	// run director
-	director := NewDirector(window, audio)
+	director := NewDirector(window, audio, settings)
 	director.Start(paths)
 }

@@ -50,6 +50,13 @@ func (a *Audio) Start() error {
 	return nil
 }
 
+// SetVolume sets the output volume, from 0 (silent) to 1 (full).
+func (a *Audio) SetVolume(volume float64) {
+	if a.player != nil {
+		a.player.SetVolume(volume)
+	}
+}
+
 func (a *Audio) Stop() error {
 	if a.player == nil {
 		return nil
