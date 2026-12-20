@@ -49,10 +49,16 @@ func (mem *cpuMemory) Write(address uint16, value byte) {
 		mem.console.RAM[address%0x0800] = value
 	case address < 0x4000:
 		mem.console.PPU.writeRegister(0x2000+address%8, value)
+		if w := mem.console.cpuWatcher; w != nil {
+			w.watchCPUWrite(address, value)
+		}
 	case address < 0x4014:
 		mem.console.APU.writeRegister(address, value)
 	case address == 0x4014:
 		// OAM DMA: performed by the CPU (see CPU.oamDMA)
+		if w := mem.console.cpuWatcher; w != nil {
+			w.watchCPUWrite(address, value)
+		}
 	case address == 0x4015:
 		mem.console.APU.writeRegister(address, value)
 	case address == 0x4016:
@@ -88,6 +94,9 @@ func (mem *ppuMemory) Read(address uint16) byte {
 	case address < 0x2000:
 		return mem.console.Mapper.Read(address)
 	case address < 0x3F00:
+		if nt := mem.console.nameTables; nt != nil {
+			return nt.readNameTable(address)
+		}
 		return mem.console.PPU.nameTableData[mem.console.Cartridge.nameTableIndex(address)]
 	case address < 0x4000:
 		return mem.console.PPU.readPalette(address % 32)
@@ -106,6 +115,10 @@ func (mem *ppuMemory) Write(address uint16, value byte) {
 	case address < 0x2000:
 		mem.console.Mapper.Write(address, value)
 	case address < 0x3F00:
+		if nt := mem.console.nameTables; nt != nil {
+			nt.writeNameTable(address, value)
+			return
+		}
 		mem.console.PPU.nameTableData[mem.console.Cartridge.nameTableIndex(address)] = value
 	case address < 0x4000:
 		mem.console.PPU.writePalette(address%32, value)

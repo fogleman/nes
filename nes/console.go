@@ -18,6 +18,9 @@ type Console struct {
 	Controller2 *Controller
 	Mapper      Mapper
 	RAM         []byte
+
+	nameTables nameTableMapper // set if the mapper supplies the nametables
+	cpuWatcher cpuWriteWatcher // set if the mapper listens to PPU writes
 }
 
 func NewConsole(path string) (*Console, error) {
@@ -48,6 +51,12 @@ func NewConsole(path string) (*Console, error) {
 	console.PPU = NewPPU(&console)
 	if m, ok := mapper.(ppuBusMapper); ok {
 		console.PPU.busHook = m.ppuBus
+	}
+	if m, ok := mapper.(nameTableMapper); ok {
+		console.nameTables = m
+	}
+	if m, ok := mapper.(cpuWriteWatcher); ok {
+		console.cpuWatcher = m
 	}
 	return &console, nil
 }

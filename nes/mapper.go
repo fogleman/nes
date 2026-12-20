@@ -27,6 +27,20 @@ type ppuBusMapper interface {
 	ppuBus(address uint16)
 }
 
+// nameTableMapper is implemented by mappers that supply the nametables
+// themselves; they get every PPU access to $2000-$3EFF.
+type nameTableMapper interface {
+	readNameTable(address uint16) byte
+	writeNameTable(address uint16, value byte)
+}
+
+// cpuWriteWatcher is implemented by mappers that listen to CPU writes the
+// cartridge does not decode: $2000-$3FFF (the PPU registers and their
+// mirrors) and $4014.
+type cpuWriteWatcher interface {
+	watchCPUWrite(address uint16, value byte)
+}
+
 func NewMapper(console *Console) (Mapper, error) {
 	cartridge := console.Cartridge
 	switch cartridge.Mapper {
@@ -40,6 +54,8 @@ func NewMapper(console *Console) (Mapper, error) {
 		return NewMapper3(console), nil
 	case 4:
 		return NewMapper4(console, false), nil
+	case 5:
+		return NewMapper5(console), nil
 	case 7:
 		return NewMapper7(console), nil
 	case 9:
