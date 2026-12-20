@@ -23,7 +23,9 @@ func init() {
 	runtime.LockOSThread()
 }
 
-func Run(paths []string) {
+// Run opens the window and shows the games in paths. If dir is not empty
+// the game list is refreshed from it while it is shown.
+func Run(paths []string, dir string) {
 	// initialize audio
 	audio := NewAudio()
 	if err := audio.Start(); err != nil {
@@ -57,5 +59,5 @@ func Run(paths []string) {
 
 	// run director
 	director := NewDirector(window, audio, settings)
-	director.Start(paths)
+	director.Start(paths, dir)
 }
