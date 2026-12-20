@@ -159,12 +159,25 @@ func (view *GameView) toggleMenu() {
 	}
 }
 
+// overscanRows is how many rows at the top and at the bottom of the
+// picture a TV hid; the crop overscan setting hides them too.
+const overscanRows = 8
+
+// visibleRows returns the first row and number of rows of the 240-row
+// picture that are shown.
+func visibleRows(s *Settings) (int, int) {
+	if s.CropOverscan {
+		return overscanRows, 240 - 2*overscanRows
+	}
+	return 0, 240
+}
+
 // screenExtents returns the half-size, in normalized device coordinates,
-// of the largest 256x240 area that fits the window.
-func screenExtents(window *glfw.Window) (float32, float32) {
+// of the largest area for 256 by rows pixels that fits the window.
+func screenExtents(window *glfw.Window, rows int) (float32, float32) {
 	w, h := window.GetFramebufferSize()
 	s1 := float32(w) / 256
-	s2 := float32(h) / 240
+	s2 := float32(h) / float32(rows)
 	f := float32(1 - padding)
 	var x, y float32
 	if s1 >= s2 {
@@ -177,20 +190,29 @@ func screenExtents(window *glfw.Window) (float32, float32) {
 	return x, y
 }
 
-func drawBuffer(window *glfw.Window) {
-	drawQuad(screenExtents(window))
+// drawBuffer draws the visible rows of the bound 256x240 game texture.
+func drawBuffer(window *glfw.Window, s *Settings) {
+	first, rows := visibleRows(s)
+	x, y := screenExtents(window, rows)
+	drawQuadRows(x, y, float32(first)/240, float32(first+rows)/240)
 }
 
 // drawQuad draws the bound texture over the centered area (-x,-y)..(x,y).
 func drawQuad(x, y float32) {
+	drawQuadRows(x, y, 0, 1)
+}
+
+// drawQuadRows draws the part of the bound texture between texture
+// coordinates top and bottom over the centered area (-x,-y)..(x,y).
+func drawQuadRows(x, y, top, bottom float32) {
 	gl.Begin(gl.QUADS)
-	gl.TexCoord2f(0, 1)
+	gl.TexCoord2f(0, bottom)
 	gl.Vertex2f(-x, -y)
-	gl.TexCoord2f(1, 1)
+	gl.TexCoord2f(1, bottom)
 	gl.Vertex2f(x, -y)
-	gl.TexCoord2f(1, 0)
+	gl.TexCoord2f(1, top)
 	gl.Vertex2f(x, y)
-	gl.TexCoord2f(0, 0)
+	gl.TexCoord2f(0, top)
 	gl.Vertex2f(-x, y)
 	gl.End()
 }

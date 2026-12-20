@@ -32,6 +32,8 @@ type Settings struct {
 	Effect   int     `json:"effect"`
 	Colorize bool    `json:"colorize"`
 	Volume   float64 `json:"volume"`
+	// CropOverscan hides the top and bottom 8 rows, which a TV cut off.
+	CropOverscan bool `json:"crop_overscan"`
 }
 
 func settingsPath() string {
@@ -39,7 +41,7 @@ func settingsPath() string {
 }
 
 func defaultSettings() *Settings {
-	return &Settings{Upscaler: UpscalerSharp, Effect: EffectNone, Volume: 1}
+	return &Settings{Upscaler: UpscalerSharp, Effect: EffectNone, Volume: 1, CropOverscan: true}
 }
 
 // LoadSettings reads saved settings, falling back to defaults for a
