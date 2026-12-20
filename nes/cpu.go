@@ -178,6 +178,24 @@ type CPU struct {
 	table       [256]func(*stepInfo)
 }
 
+func init() {
+	// unofficial opcodes have no size in the table; derive it from the
+	// addressing mode
+	for op, size := range instructionSizes {
+		if size != 0 {
+			continue
+		}
+		switch instructionModes[op] {
+		case modeImplied, modeAccumulator:
+			instructionSizes[op] = 1
+		case modeAbsolute, modeAbsoluteX, modeAbsoluteY, modeIndirect:
+			instructionSizes[op] = 3
+		default:
+			instructionSizes[op] = 2
+		}
+	}
+}
+
 func NewCPU(console *Console) *CPU {
 	cpu := CPU{Memory: NewCPUMemory(console)}
 	cpu.createTable()
@@ -936,61 +954,183 @@ func (cpu *CPU) tya(info *stepInfo) {
 	cpu.setZN(cpu.A)
 }
 
-// illegal opcodes below
+// Unofficial ("illegal") opcodes. Most combine two official operations;
+// the SH* group stores a value ANDed with the high byte of the address
+// plus one. Behaviour follows the commonly documented NMOS 6502 results.
 
-func (cpu *CPU) ahx(info *stepInfo) {
+// adcValue adds value and carry to A, as ADC does.
+func (cpu *CPU) adcValue(b byte) {
+	a := cpu.A
+	c := cpu.C
+	cpu.A = a + b + c
+	cpu.setZN(cpu.A)
+	if int(a)+int(b)+int(c) > 0xFF {
+		cpu.C = 1
+	} else {
+		cpu.C = 0
+	}
+	if (a^b)&0x80 == 0 && (a^cpu.A)&0x80 != 0 {
+		cpu.V = 1
+	} else {
+		cpu.V = 0
+	}
 }
 
+// ALR (ASR) - AND immediate, then LSR A
 func (cpu *CPU) alr(info *stepInfo) {
+	cpu.A &= cpu.Read(info.address)
+	cpu.C = cpu.A & 1
+	cpu.A >>= 1
+	cpu.setZN(cpu.A)
 }
 
+// ANC - AND immediate, copy N into C
 func (cpu *CPU) anc(info *stepInfo) {
+	cpu.A &= cpu.Read(info.address)
+	cpu.setZN(cpu.A)
+	cpu.C = cpu.N
 }
 
+// ARR - AND immediate, then ROR A with odd flags
 func (cpu *CPU) arr(info *stepInfo) {
+	cpu.A &= cpu.Read(info.address)
+	cpu.A = cpu.A>>1 | cpu.C<<7
+	cpu.setZN(cpu.A)
+	cpu.C = (cpu.A >> 6) & 1
+	cpu.V = ((cpu.A >> 6) ^ (cpu.A >> 5)) & 1
 }
 
+// AXS (SBX) - X = (A AND X) - immediate, without borrow
 func (cpu *CPU) axs(info *stepInfo) {
+	value := cpu.Read(info.address)
+	ax := cpu.A & cpu.X
+	cpu.X = ax - value
+	cpu.setZN(cpu.X)
+	if ax >= value {
+		cpu.C = 1
+	} else {
+		cpu.C = 0
+	}
 }
 
+// DCP - DEC memory, then CMP
 func (cpu *CPU) dcp(info *stepInfo) {
+	value := cpu.Read(info.address) - 1
+	cpu.Write(info.address, value)
+	cpu.compare(cpu.A, value)
 }
 
+// ISC (ISB) - INC memory, then SBC
 func (cpu *CPU) isc(info *stepInfo) {
+	value := cpu.Read(info.address) + 1
+	cpu.Write(info.address, value)
+	cpu.adcValue(value ^ 0xFF)
 }
 
+// KIL (JAM) - halts the CPU: it keeps re-executing this opcode
 func (cpu *CPU) kil(info *stepInfo) {
+	cpu.PC--
 }
 
+// LAS - A, X and SP = memory AND SP
 func (cpu *CPU) las(info *stepInfo) {
+	value := cpu.Read(info.address) & cpu.SP
+	cpu.A, cpu.X, cpu.SP = value, value, value
+	cpu.setZN(value)
 }
 
+// LAX - LDA and LDX at once. The immediate form (0xAB, ATX/LXA) is
+// unstable on 6502s in general; on the NES's CPU it behaves as
+// A = X = immediate, which is what blargg's instr_test expects.
 func (cpu *CPU) lax(info *stepInfo) {
+	value := cpu.Read(info.address)
+	cpu.A, cpu.X = value, value
+	cpu.setZN(value)
 }
 
+// RLA - ROL memory, then AND
 func (cpu *CPU) rla(info *stepInfo) {
+	value := cpu.Read(info.address)
+	c := cpu.C
+	cpu.C = value >> 7
+	value = value<<1 | c
+	cpu.Write(info.address, value)
+	cpu.A &= value
+	cpu.setZN(cpu.A)
 }
 
+// RRA - ROR memory, then ADC
 func (cpu *CPU) rra(info *stepInfo) {
+	value := cpu.Read(info.address)
+	c := cpu.C
+	cpu.C = value & 1
+	value = value>>1 | c<<7
+	cpu.Write(info.address, value)
+	cpu.adcValue(value)
 }
 
+// SAX - store A AND X
 func (cpu *CPU) sax(info *stepInfo) {
+	cpu.Write(info.address, cpu.A&cpu.X)
 }
 
-func (cpu *CPU) shx(info *stepInfo) {
-}
-
-func (cpu *CPU) shy(info *stepInfo) {
-}
-
+// SLO - ASL memory, then ORA
 func (cpu *CPU) slo(info *stepInfo) {
+	value := cpu.Read(info.address)
+	cpu.C = value >> 7
+	value <<= 1
+	cpu.Write(info.address, value)
+	cpu.A |= value
+	cpu.setZN(cpu.A)
 }
 
+// SRE - LSR memory, then EOR
 func (cpu *CPU) sre(info *stepInfo) {
+	value := cpu.Read(info.address)
+	cpu.C = value & 1
+	value >>= 1
+	cpu.Write(info.address, value)
+	cpu.A ^= value
+	cpu.setZN(cpu.A)
 }
 
+// storeHigh implements the SH* stores: value AND (high byte of the base
+// address + 1). When indexing crosses a page, the stored value also
+// replaces the high byte of the target address.
+func (cpu *CPU) storeHigh(info *stepInfo, value byte, index byte) {
+	base := info.address - uint16(index)
+	value &= byte(base>>8) + 1
+	address := info.address
+	if pagesDiffer(base, address) {
+		address = uint16(value)<<8 | address&0xFF
+	}
+	cpu.Write(address, value)
+}
+
+// AHX (SHA) - store A AND X AND (H+1)
+func (cpu *CPU) ahx(info *stepInfo) {
+	cpu.storeHigh(info, cpu.A&cpu.X, cpu.Y)
+}
+
+// SHX - store X AND (H+1)
+func (cpu *CPU) shx(info *stepInfo) {
+	cpu.storeHigh(info, cpu.X, cpu.Y)
+}
+
+// SHY - store Y AND (H+1)
+func (cpu *CPU) shy(info *stepInfo) {
+	cpu.storeHigh(info, cpu.Y, cpu.X)
+}
+
+// TAS (SHS) - SP = A AND X, then store SP AND (H+1)
 func (cpu *CPU) tas(info *stepInfo) {
+	cpu.SP = cpu.A & cpu.X
+	cpu.storeHigh(info, cpu.SP, cpu.Y)
 }
 
+// XAA (ANE) - unstable on hardware; the common model is
+// A = (A | 0xEE) AND X AND immediate
 func (cpu *CPU) xaa(info *stepInfo) {
+	cpu.A = (cpu.A | 0xEE) & cpu.X & cpu.Read(info.address)
+	cpu.setZN(cpu.A)
 }
