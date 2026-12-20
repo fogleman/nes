@@ -616,6 +616,17 @@ func (ppu *PPU) spritePixel() (byte, byte) {
 	return 0, 0
 }
 
+// renderBackdrop outputs the pixel of a dot on which rendering is
+// disabled: the backdrop colour, or the palette entry v points to if it
+// is in $3F00-$3FFF.
+func (ppu *PPU) renderBackdrop() {
+	var color uint16
+	if v := ppu.v & 0x3FFF; v >= 0x3F00 {
+		color = v % 32
+	}
+	ppu.back.SetRGBA(ppu.Cycle-1, ppu.ScanLine, Palette[ppu.readPalette(color)%64])
+}
+
 func (ppu *PPU) renderPixel() {
 	x := ppu.Cycle - 1
 	y := ppu.ScanLine
@@ -839,6 +850,9 @@ func (ppu *PPU) Step() {
 	fetchCycle := preFetchCycle || visibleCycle
 
 	// background logic
+	if !renderingEnabled && visibleLine && visibleCycle {
+		ppu.renderBackdrop()
+	}
 	if renderingEnabled {
 		if visibleLine && visibleCycle {
 			ppu.renderPixel()
