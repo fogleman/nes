@@ -44,7 +44,7 @@ func (view *GameView) load(snapshot int) {
 	// load sram
 	cartridge := view.console.Cartridge
 	if cartridge.Battery != 0 {
-		if sram, err := readSRAM(sramPath(view.hash, snapshot)); err == nil {
+		if sram, err := readSRAM(sramPath(view.hash, snapshot), len(cartridge.SRAM)); err == nil {
 			cartridge.SRAM = sram
 		}
 	}

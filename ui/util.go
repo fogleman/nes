@@ -228,13 +228,13 @@ func writeSRAM(filename string, sram []byte) error {
 	return binary.Write(file, binary.LittleEndian, sram)
 }
 
-func readSRAM(filename string) ([]byte, error) {
+func readSRAM(filename string, size int) ([]byte, error) {
 	file, err := os.Open(filename)
 	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
-	sram := make([]byte, 0x2000)
+	sram := make([]byte, size)
 	if err := binary.Read(file, binary.LittleEndian, sram); err != nil {
 		return nil, err
 	}

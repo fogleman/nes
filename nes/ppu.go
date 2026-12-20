@@ -15,7 +15,7 @@ type PPU struct {
 
 	// storage variables
 	paletteData   [32]byte
-	nameTableData [2048]byte
+	nameTableData [4096]byte // 2 KiB in the console, plus 2 KiB for four-screen cartridges
 	oamData       [256]byte
 	front         *image.RGBA
 	back          *image.RGBA

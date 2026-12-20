@@ -42,6 +42,9 @@ func NewConsole(path string) (*Console, error) {
 	console.CPU = NewCPU(&console)
 	console.APU = NewAPU(&console)
 	console.CPU.irqLine = console.APU.irqLine
+	if m, ok := mapper.(cpuCycleMapper); ok {
+		console.CPU.mapperCycle = m.cpuCycle
+	}
 	console.PPU = NewPPU(&console)
 	return &console, nil
 }
@@ -139,7 +142,7 @@ type saveHeader struct {
 }
 
 // saveVersion changes whenever the save state layout does.
-const saveVersion = 5
+const saveVersion = 6
 
 func (console *Console) Save(encoder *gob.Encoder) error {
 	encoder.Encode(saveHeader{saveVersion})

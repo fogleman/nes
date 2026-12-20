@@ -180,8 +180,10 @@ type CPU struct {
 	prevRunIRQ  bool
 	mapperIRQ   bool // the mapper's IRQ line
 
-	bus   byte // last value on the CPU data bus (read for open bus)
-	table [256]func(*stepInfo)
+	bus byte // last value on the CPU data bus (read for open bus)
+
+	mapperCycle func() // called every CPU cycle for mappers that count them
+	table       [256]func(*stepInfo)
 }
 
 // Instruction access kinds, which decide the dummy reads of indexed
@@ -512,6 +514,9 @@ func (cpu *CPU) endCycle() {
 	// the APU runs after the IRQ line is sampled, so an IRQ it raises in
 	// this cycle is seen in the next one (tuned against cpu_interrupts_v2)
 	cpu.console.APU.Step()
+	if cpu.mapperCycle != nil {
+		cpu.mapperCycle()
+	}
 }
 
 // oamDMA copies a page of CPU memory to sprite memory: the CPU halts for

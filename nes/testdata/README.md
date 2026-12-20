@@ -11,3 +11,12 @@ author's documentation in the source repository for details.
 
 Not included: `cpu_dummy_reads` (reports only on screen; the same check is
 covered by `instr_misc/03-dummy_reads`).
+
+## Holy Mapperel
+
+`holy_mapperel/` holds the test ROMs of Holy Mapperel v0.02 by Damian
+Yerrick (https://github.com/pinobatch/holy-mapperel), a cartridge board
+test that detects the mapper and memory sizes and checks the banking. It is
+distributed under the zlib license, included as `holy_mapperel/LICENSE`.
+The file names describe each board, and `TestHolyMapperel` in
+`mapper_test.go` checks the results the ROM prints on screen against them.
