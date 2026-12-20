@@ -28,6 +28,10 @@ type MenuView struct {
 	times        [8]float64
 	typeBuffer   string
 	typeTime     float64
+
+	// set on entry: ignore buttons until all are released, so a key still
+	// held from the game (e.g. Enter) does not start a game on release
+	waitRelease bool
 }
 
 func NewMenuView(director *Director, paths []string) View {
@@ -44,6 +48,12 @@ func (view *MenuView) checkButtons() {
 	j1 := readJoystick(glfw.Joystick1, false)
 	j2 := readJoystick(glfw.Joystick2, false)
 	buttons := combineButtons(combineButtons(j1, j2), k1)
+	if view.waitRelease {
+		if buttons != ([8]bool{}) {
+			return
+		}
+		view.waitRelease = false
+	}
 	now := glfw.GetTime()
 	for i := range buttons {
 		if buttons[i] && !view.buttons[i] {
@@ -121,6 +131,8 @@ func (view *MenuView) Enter() {
 	gl.ClearColor(0.333, 0.333, 0.333, 1)
 	view.director.SetTitle("Select Game")
 	view.director.window.SetCharCallback(view.onChar)
+	view.buttons = [8]bool{}
+	view.waitRelease = true
 }
 
 func (view *MenuView) Exit() {
