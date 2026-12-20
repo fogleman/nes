@@ -139,7 +139,7 @@ type saveHeader struct {
 }
 
 // saveVersion changes whenever the save state layout does.
-const saveVersion = 4
+const saveVersion = 5
 
 func (console *Console) Save(encoder *gob.Encoder) error {
 	encoder.Encode(saveHeader{saveVersion})

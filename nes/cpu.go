@@ -179,7 +179,9 @@ type CPU struct {
 	runIRQ      bool
 	prevRunIRQ  bool
 	mapperIRQ   bool // the mapper's IRQ line
-	table       [256]func(*stepInfo)
+
+	bus   byte // last value on the CPU data bus (read for open bus)
+	table [256]func(*stepInfo)
 }
 
 // Instruction access kinds, which decide the dummy reads of indexed
@@ -289,6 +291,7 @@ func (cpu *CPU) Save(encoder *gob.Encoder) error {
 	encoder.Encode(cpu.runIRQ)
 	encoder.Encode(cpu.prevRunIRQ)
 	encoder.Encode(cpu.mapperIRQ)
+	encoder.Encode(cpu.bus)
 	return nil
 }
 
@@ -314,6 +317,7 @@ func (cpu *CPU) Load(decoder *gob.Decoder) error {
 	decoder.Decode(&cpu.runIRQ)
 	decoder.Decode(&cpu.prevRunIRQ)
 	decoder.Decode(&cpu.mapperIRQ)
+	decoder.Decode(&cpu.bus)
 	return nil
 }
 
@@ -471,12 +475,16 @@ type stepInfo struct {
 func (cpu *CPU) read(address uint16) byte {
 	cpu.console.runPPU(ppuDotsBeforeAccess)
 	value := cpu.Memory.Read(address)
+	if address != 0x4015 { // an internal APU read does not drive the bus
+		cpu.bus = value
+	}
 	cpu.endCycle()
 	return value
 }
 
 func (cpu *CPU) write(address uint16, value byte) {
 	cpu.console.runPPU(ppuDotsBeforeAccess)
+	cpu.bus = value
 	cpu.Memory.Write(address, value)
 	cpu.endCycle()
 	if address == 0x4014 {

@@ -9,11 +9,12 @@ type Cartridge struct {
 	Mapper  byte   // mapper type
 	Mirror  byte   // mirroring mode
 	Battery byte   // battery present
+	CHRRAM  bool   // CHR is RAM (the file has no CHR-ROM), so it is writable
 }
 
 func NewCartridge(prg, chr []byte, mapper, mirror, battery byte) *Cartridge {
 	sram := make([]byte, 0x2000)
-	return &Cartridge{prg, chr, sram, mapper, mirror, battery}
+	return &Cartridge{prg, chr, sram, mapper, mirror, battery, false}
 }
 
 func (cartridge *Cartridge) Save(encoder *gob.Encoder) error {

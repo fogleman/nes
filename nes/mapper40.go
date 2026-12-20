@@ -63,7 +63,9 @@ func (m *Mapper40) Read(address uint16) byte {
 func (m *Mapper40) Write(address uint16, value byte) {
 	switch {
 	case address < 0x2000:
-		m.CHR[address] = value
+		if m.CHRRAM { // CHR-ROM is read-only
+			m.CHR[address] = value
+		}
 	case address >= 0x8000 && address < 0xa000:
 		m.cycles = -1
 		m.console.CPU.clearIRQ()

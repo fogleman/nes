@@ -103,7 +103,9 @@ func (m *Mapper4) Write(address uint16, value byte) {
 	case address < 0x2000:
 		bank := address / 0x0400
 		offset := address % 0x0400
-		m.CHR[m.chrOffsets[bank]+int(offset)] = value
+		if m.CHRRAM { // CHR-ROM is read-only
+			m.CHR[m.chrOffsets[bank]+int(offset)] = value
+		}
 	case address >= 0x8000:
 		m.writeRegister(address, value)
 	case address >= 0x6000:
