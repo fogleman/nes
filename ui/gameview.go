@@ -20,10 +20,11 @@ type GameView struct {
 	frames   []image.Image
 	menu     *SystemMenu
 
-	// ignore held buttons after the menu closes, so the key that closed
-	// it (e.g. Enter = Start) does not reach the game
-	suppressInput bool
-	resetHeld     bool
+	// buttons held when the menu closed are ignored until released, so
+	// the key that closed it (e.g. Enter = Start) does not reach the game;
+	// other buttons work immediately
+	suppressed [2][8]bool
+	resetHeld  bool
 }
 
 func NewGameView(director *Director, console *nes.Console, title, hash string) View {
@@ -194,17 +195,30 @@ func drawQuad(x, y float32) {
 	gl.End()
 }
 
+// suppressHeldButtons marks every currently held button as ignored until
+// it is released.
+func (view *GameView) suppressHeldButtons() {
+	window := view.director.window
+	view.suppressed[0] = combineButtons(readKeys(window, true), readJoystick(glfw.Joystick1, true))
+	view.suppressed[1] = readJoystick(glfw.Joystick2, true)
+}
+
 func (view *GameView) updateControllers() {
 	window := view.director.window
 	console := view.console
 	turbo := console.PPU.Frame%6 < 3
 	b1 := combineButtons(readKeys(window, turbo), readJoystick(glfw.Joystick1, turbo))
 	b2 := readJoystick(glfw.Joystick2, turbo)
-	if view.suppressInput {
-		if b1 != ([8]bool{}) || b2 != ([8]bool{}) {
-			b1, b2 = [8]bool{}, [8]bool{}
-		} else {
-			view.suppressInput = false
+	for _, p := range []struct {
+		buttons    *[8]bool
+		suppressed *[8]bool
+	}{{&b1, &view.suppressed[0]}, {&b2, &view.suppressed[1]}} {
+		for i := range p.buttons {
+			if !p.buttons[i] {
+				p.suppressed[i] = false
+			} else if p.suppressed[i] {
+				p.buttons[i] = false
+			}
 		}
 	}
 	console.SetButtons1(b1)
