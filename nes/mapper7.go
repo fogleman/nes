@@ -46,7 +46,9 @@ func (m *Mapper7) Read(address uint16) byte {
 func (m *Mapper7) Write(address uint16, value byte) {
 	switch {
 	case address < 0x2000:
-		m.CHR[address] = value
+		if m.CHRRAM { // CHR-ROM is read-only
+			m.CHR[address] = value
+		}
 	case address >= 0x8000:
 		m.prgBank = int(value & 7)
 		switch value & 0x10 {

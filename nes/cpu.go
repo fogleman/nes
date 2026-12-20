@@ -179,7 +179,9 @@ type CPU struct {
 	runIRQ      bool
 	prevRunIRQ  bool
 	mapperIRQ   bool // the mapper's IRQ line
-	table       [256]func(*stepInfo)
+
+	bus   byte // last value on the CPU data bus (read for open bus)
+	table [256]func(*stepInfo)
 }
 
 // Instruction access kinds, which decide the dummy reads of indexed
@@ -289,6 +291,7 @@ func (cpu *CPU) Save(encoder *gob.Encoder) error {
 	encoder.Encode(cpu.runIRQ)
 	encoder.Encode(cpu.prevRunIRQ)
 	encoder.Encode(cpu.mapperIRQ)
+	encoder.Encode(cpu.bus)
 	return nil
 }
 
@@ -314,6 +317,7 @@ func (cpu *CPU) Load(decoder *gob.Decoder) error {
 	decoder.Decode(&cpu.runIRQ)
 	decoder.Decode(&cpu.prevRunIRQ)
 	decoder.Decode(&cpu.mapperIRQ)
+	decoder.Decode(&cpu.bus)
 	return nil
 }
 
@@ -471,22 +475,30 @@ type stepInfo struct {
 func (cpu *CPU) read(address uint16) byte {
 	cpu.console.runPPU(ppuDotsBeforeAccess)
 	value := cpu.Memory.Read(address)
+	if address != 0x4015 { // an internal APU read does not drive the bus
+		cpu.bus = value
+	}
 	cpu.endCycle()
 	return value
 }
 
 func (cpu *CPU) write(address uint16, value byte) {
 	cpu.console.runPPU(ppuDotsBeforeAccess)
+	cpu.bus = value
 	cpu.Memory.Write(address, value)
 	cpu.endCycle()
 	if address == 0x4014 {
+		// the writing instruction already polled for interrupts; the DMA
+		// halts the CPU without changing that, so an interrupt raised
+		// during it is taken after the next instruction
+		nmi, irq := cpu.prevNeedNMI, cpu.prevRunIRQ
 		cpu.oamDMA(value)
+		cpu.prevNeedNMI, cpu.prevRunIRQ = nmi, irq
 	}
 }
 
 func (cpu *CPU) endCycle() {
 	cpu.console.runPPU(3 - ppuDotsBeforeAccess)
-	cpu.console.APU.Step()
 	cpu.Cycles++
 	// interrupt lines are sampled every cycle; an instruction acts on what
 	// was sampled one cycle before its end
@@ -497,14 +509,17 @@ func (cpu *CPU) endCycle() {
 	}
 	cpu.prevRunIRQ = cpu.runIRQ
 	cpu.runIRQ = cpu.I == 0 && (cpu.mapperIRQ || (cpu.irqLine != nil && cpu.irqLine()))
+	// the APU runs after the IRQ line is sampled, so an IRQ it raises in
+	// this cycle is seen in the next one (tuned against cpu_interrupts_v2)
+	cpu.console.APU.Step()
 }
 
 // oamDMA copies a page of CPU memory to sprite memory: the CPU halts for
-// one cycle (two if the DMA starts on an odd cycle), then does 256
-// read/write pairs.
+// one cycle, plus one more to align its reads with the APU's even
+// ("get") cycles, then does 256 read/write pairs: 513 or 514 cycles.
 func (cpu *CPU) oamDMA(page byte) {
 	cpu.read(cpu.PC)
-	if cpu.Cycles%2 == 1 {
+	if cpu.Cycles%2 == 0 {
 		cpu.read(cpu.PC)
 	}
 	address := uint16(page) << 8

@@ -80,5 +80,7 @@ func LoadNESFile(path string) (*Cartridge, error) {
 	}
 
 	// success
-	return NewCartridge(prg, chr, mapper, mirror, battery), nil
+	cartridge := NewCartridge(prg, chr, mapper, mirror, battery)
+	cartridge.CHRRAM = header.NumCHR == 0
+	return cartridge, nil
 }

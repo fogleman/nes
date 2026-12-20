@@ -23,16 +23,18 @@ func (mem *cpuMemory) Read(address uint16) byte {
 		return mem.console.RAM[address%0x0800]
 	case address < 0x4000:
 		return mem.console.PPU.readRegister(0x2000 + address%8)
-	case address == 0x4014:
-		return mem.console.PPU.readRegister(address)
 	case address == 0x4015:
-		return mem.console.APU.readRegister(address)
+		// bit 5 is not driven by the APU
+		return mem.console.APU.readRegister(address)&^0x20 | mem.console.CPU.bus&0x20
 	case address == 0x4016:
-		return mem.console.Controller1.Read()
+		// controllers drive only the low bits
+		return mem.console.Controller1.Read() | mem.console.CPU.bus&0xE0
 	case address == 0x4017:
-		return mem.console.Controller2.Read()
+		return mem.console.Controller2.Read() | mem.console.CPU.bus&0xE0
 	case address < 0x6000:
-		// TODO: I/O registers
+		// write-only APU registers, $4014 and unmapped space: open bus,
+		// the last value on the CPU's data bus
+		return mem.console.CPU.bus
 	case address >= 0x6000:
 		return mem.console.Mapper.Read(address)
 	default:

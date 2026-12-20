@@ -58,7 +58,9 @@ func (m *Mapper3) Write(address uint16, value byte) {
 	switch {
 	case address < 0x2000:
 		index := m.chrBank*0x2000 + int(address)
-		m.CHR[index] = value
+		if m.CHRRAM { // CHR-ROM is read-only
+			m.CHR[index] = value
+		}
 	case address >= 0x8000:
 		m.chrBank = int(value & 3)
 	case address >= 0x6000:
