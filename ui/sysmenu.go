@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"image/draw"
 	"os"
+	"slices"
 
 	"github.com/fogleman/nes/nes"
 	"github.com/go-gl/gl/v2.1/gl"
@@ -30,6 +31,7 @@ const (
 	itemColorize
 	itemOverscan
 	itemVolume
+	itemControls
 	itemSave
 	itemLoad
 	itemReset
@@ -48,7 +50,22 @@ type SystemMenu struct {
 	image    *image.RGBA
 	dirty    bool
 	joyPrev  [2][8]bool
+
+	// the Controls page, where keys are bound for one player at a time
+	controls bool
+	player   int
+	row      int  // selected row of the Controls page
+	capture  bool // waiting for the key to bind to the selected action
 }
+
+// Rows of the Controls page: the player, one per action, then two more.
+const (
+	rowPlayer   = 0
+	rowFirstKey = 1
+	rowDefaults = rowFirstKey + numActions
+	rowBack     = rowDefaults + 1
+	numRows     = rowBack + 1
+)
 
 func NewSystemMenu(view *GameView) *SystemMenu {
 	m := &SystemMenu{view: view, slot: 1}
@@ -60,9 +77,11 @@ func NewSystemMenu(view *GameView) *SystemMenu {
 func (m *SystemMenu) Open() {
 	m.open = true
 	m.selected = itemResume
+	m.controls, m.capture = false, false
 	m.message = ""
 	m.dirty = true
-	m.joyPrev = [2][8]bool{readJoystick(glfw.Joystick1, false), readJoystick(glfw.Joystick2, false)}
+	pads := gamepads()
+	m.joyPrev = [2][8]bool{readJoystick(pads[0], false), readJoystick(pads[1], false)}
 }
 
 func (m *SystemMenu) Close() {
@@ -83,6 +102,12 @@ func (m *SystemMenu) changed() {
 // onKey handles a keyboard key press or repeat while the menu is open.
 // Only the arrow keys auto-repeat.
 func (m *SystemMenu) onKey(key glfw.Key, repeat bool) {
+	if m.capture {
+		if !repeat {
+			m.captureKey(key)
+		}
+		return
+	}
 	if repeat && key != glfw.KeyUp && key != glfw.KeyDown &&
 		key != glfw.KeyLeft && key != glfw.KeyRight {
 		return
@@ -99,14 +124,48 @@ func (m *SystemMenu) onKey(key glfw.Key, repeat bool) {
 	case glfw.KeyEnter, glfw.KeyKPEnter, glfw.KeyZ:
 		m.activate()
 	case glfw.KeyEscape, glfw.KeyX:
-		m.Close()
+		m.back()
+	case glfw.KeyDelete, glfw.KeyBackspace:
+		if m.controls && m.row >= rowFirstKey && m.row < rowDefaults {
+			m.settings().Keys[m.player][m.row-rowFirstKey] = glfw.KeyUnknown
+			m.changed()
+			m.dirty = true
+		}
+	}
+}
+
+// back leaves the Controls page, or closes the menu.
+func (m *SystemMenu) back() {
+	if m.controls {
+		m.controls = false
+		m.message = ""
+		m.dirty = true
+		return
+	}
+	m.Close()
+}
+
+// captureKey binds the key just pressed to the selected action. Escape
+// cancels; keys the game view uses itself are refused.
+func (m *SystemMenu) captureKey(key glfw.Key) {
+	m.capture = false
+	m.dirty = true
+	switch {
+	case key == glfw.KeyEscape:
+		m.message = ""
+	case reservedKey(key) || key == glfw.KeyUnknown:
+		m.message = keyName(key) + " is reserved"
+	default:
+		m.settings().bind(m.player, m.row-rowFirstKey, key)
+		m.changed()
+		m.message = ""
 	}
 }
 
 // pollJoysticks navigates the menu with a game controller: d-pad to move
 // and change values, A or Start to choose, B to close.
 func (m *SystemMenu) pollJoysticks() {
-	for i, joy := range []glfw.Joystick{glfw.Joystick1, glfw.Joystick2} {
+	for i, joy := range gamepads() {
 		now := readJoystick(joy, false)
 		prev := m.joyPrev[i]
 		m.joyPrev[i] = now
@@ -123,7 +182,13 @@ func (m *SystemMenu) pollJoysticks() {
 		case pressed(nes.ButtonA), pressed(nes.ButtonStart):
 			m.activate()
 		case pressed(nes.ButtonB):
-			m.Close()
+			if m.capture {
+				m.capture = false
+				m.message = ""
+				m.dirty = true
+			} else {
+				m.back()
+			}
 		}
 		if !m.open {
 			return
@@ -132,12 +197,31 @@ func (m *SystemMenu) pollJoysticks() {
 }
 
 func (m *SystemMenu) move(dir int) {
+	if m.capture {
+		return
+	}
+	if m.controls {
+		m.row = (m.row + dir + numRows) % numRows
+		m.message = ""
+		m.dirty = true
+		return
+	}
 	m.selected = (m.selected + menuItem(dir) + numItems) % numItems
 	m.message = ""
 	m.dirty = true
 }
 
 func (m *SystemMenu) adjust(dir int) {
+	if m.capture {
+		return
+	}
+	if m.controls {
+		if m.row == rowPlayer {
+			m.player = 1 - m.player
+			m.dirty = true
+		}
+		return
+	}
 	s := m.settings()
 	switch m.selected {
 	case itemUpscaler:
@@ -163,12 +247,24 @@ func (m *SystemMenu) adjust(dir int) {
 }
 
 func (m *SystemMenu) activate() {
+	if m.capture {
+		return
+	}
+	if m.controls {
+		m.activateRow()
+		return
+	}
 	v := m.view
 	switch m.selected {
 	case itemResume:
 		m.Close()
 	case itemUpscaler, itemEffect, itemColorize, itemOverscan:
 		m.adjust(1)
+	case itemControls:
+		m.controls = true
+		m.row = rowPlayer
+		m.message = ""
+		m.dirty = true
 	case itemSave:
 		v.save(m.slot)
 		m.message = fmt.Sprintf("Saved to slot %d", m.slot)
@@ -188,6 +284,49 @@ func (m *SystemMenu) activate() {
 		m.open = false
 		v.director.ShowMenu()
 	}
+}
+
+func (m *SystemMenu) activateRow() {
+	switch {
+	case m.row == rowPlayer:
+		m.adjust(1)
+	case m.row < rowDefaults:
+		m.capture = true
+		m.message = "Press a key (Esc: cancel)"
+		m.dirty = true
+	case m.row == rowDefaults:
+		m.settings().Keys[m.player] = defaultKeys[m.player]
+		// a key the other player has taken from these defaults is freed
+		other := &m.settings().Keys[1-m.player]
+		for a, k := range other {
+			if k != glfw.KeyUnknown && slices.Contains(defaultKeys[m.player][:], k) {
+				other[a] = glfw.KeyUnknown
+			}
+		}
+		m.changed()
+		m.message = fmt.Sprintf("Player %d keys reset", m.player+1)
+		m.dirty = true
+	case m.row == rowBack:
+		m.back()
+	}
+}
+
+// controlsLabel is the text of a row of the Controls page.
+func (m *SystemMenu) controlsLabel(row int) (string, string) {
+	switch {
+	case row == rowPlayer:
+		return "Player", fmt.Sprintf("%d", m.player+1)
+	case row < rowDefaults:
+		action := row - rowFirstKey
+		key := keyName(m.settings().Keys[m.player][action])
+		if m.capture && row == m.row {
+			key = "?"
+		}
+		return actionNames[action], key
+	case row == rowDefaults:
+		return "Reset to defaults", ""
+	}
+	return "Back", ""
 }
 
 func (m *SystemMenu) label(item menuItem) (string, string) {
@@ -211,6 +350,8 @@ func (m *SystemMenu) label(item menuItem) (string, string) {
 		return "Crop overscan", "Off"
 	case itemVolume:
 		return "Volume", fmt.Sprintf("%d%%", int(s.Volume*100+0.5))
+	case itemControls:
+		return "Controls", ""
 	case itemSave:
 		return "Save state", fmt.Sprintf("Slot %d", m.slot)
 	case itemLoad:
@@ -238,7 +379,13 @@ func (m *SystemMenu) renderImage() {
 
 	const cols = 26 // characters per panel line
 	panelW := cols*glyph + 2*glyph
-	panelH := (int(numItems)+4)*lineHeight + 2*glyph
+	title, rows, selected := "PAUSED", int(numItems), int(m.selected)
+	label := func(i int) (string, string) { return m.label(menuItem(i)) }
+	if m.controls {
+		title, rows, selected = "CONTROLS", numRows, m.row
+		label = m.controlsLabel
+	}
+	panelH := (rows+4)*lineHeight + 2*glyph
 	px := (menuWidth - panelW) / 2
 	py := (menuHeight - panelH) / 2
 	panel := image.Rect(px, py, px+panelW, py+panelH)
@@ -255,32 +402,35 @@ func (m *SystemMenu) renderImage() {
 
 	x := px + glyph
 	y := py + glyph
-	title := "PAUSED"
 	DrawText(im, px+(panelW-len(title)*glyph)/2, y, title, color.White)
 	y += 2 * lineHeight
 
 	normal := color.RGBA{170, 170, 170, 255}
 	highlight := color.RGBA{255, 220, 80, 255}
-	for item := menuItem(0); item < numItems; item++ {
-		name, value := m.label(item)
+	for item := 0; item < rows; item++ {
+		name, value := label(item)
 		c := normal
-		if item == m.selected {
+		if item == selected {
 			c = highlight
 			DrawText(im, x, y, ">", c)
 		}
 		DrawText(im, x+glyph, y, name, c)
 		if value != "" {
 			text := value
-			if item == m.selected {
+			if item == selected && (!m.controls || item == rowPlayer) {
 				text = "<" + value + ">"
 			}
 			DrawText(im, x+(cols-len(text))*glyph, y, text, c)
 		}
 		y += lineHeight
 	}
-	if m.message != "" {
+	message, c := m.message, color.Color(color.White)
+	if message == "" && m.controls && m.row >= rowFirstKey && m.row < rowDefaults {
+		message, c = "Enter: set  Del: clear", normal
+	}
+	if message != "" {
 		y += lineHeight / 2
-		DrawText(im, px+(panelW-len(m.message)*glyph)/2, y, m.message, color.White)
+		DrawText(im, px+(panelW-len(message)*glyph)/2, y, message, c)
 	}
 }
 

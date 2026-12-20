@@ -86,7 +86,8 @@ func (view *GameView) Update(t, dt float64) {
 	window := view.director.window
 	console := view.console
 	// the controller reset combo toggles the system menu
-	reset := joystickReset(glfw.Joystick1) || joystickReset(glfw.Joystick2)
+	pads := gamepads()
+	reset := joystickReset(pads[0]) || joystickReset(pads[1])
 	if reset && !view.resetHeld {
 		view.toggleMenu()
 	}
@@ -231,17 +232,17 @@ func drawQuadRows(x, y, top, bottom float32) {
 // suppressHeldButtons marks every currently held button as ignored until
 // it is released.
 func (view *GameView) suppressHeldButtons() {
-	window := view.director.window
-	view.suppressed[0] = combineButtons(readKeys(window, true), readJoystick(glfw.Joystick1, true))
-	view.suppressed[1] = readJoystick(glfw.Joystick2, true)
+	window, s := view.director.window, view.director.settings
+	view.suppressed[0] = playerButtons(window, s, 0, true)
+	view.suppressed[1] = playerButtons(window, s, 1, true)
 }
 
 func (view *GameView) updateControllers() {
-	window := view.director.window
+	window, s := view.director.window, view.director.settings
 	console := view.console
 	turbo := console.PPU.Frame%6 < 3
-	b1 := combineButtons(readKeys(window, turbo), readJoystick(glfw.Joystick1, turbo))
-	b2 := readJoystick(glfw.Joystick2, turbo)
+	b1 := playerButtons(window, s, 0, turbo)
+	b2 := playerButtons(window, s, 1, turbo)
 	for _, p := range []struct {
 		buttons    *[8]bool
 		suppressed *[8]bool
