@@ -66,6 +66,7 @@ func (m *Mapper40) Write(address uint16, value byte) {
 		m.CHR[address] = value
 	case address >= 0x8000 && address < 0xa000:
 		m.cycles = -1
+		m.console.CPU.clearIRQ()
 	case address >= 0xa000 && address < 0xc000:
 		m.cycles = 0
 	case address >= 0xe000:

@@ -29,14 +29,10 @@ const testFrameLimit = 60 * 60 // one emulated minute
 // knownFailures maps a test ROM path to the result it currently gives.
 var knownFailures = map[string]string{
 	"cpu_exec_space/test_cpu_exec_space_apu.nes":            "fail 2",
-	"cpu_exec_space/test_cpu_exec_space_ppuio.nes":          "fail 5",
-	"cpu_interrupts_v2/rom_singles/2-nmi_and_brk.nes":       "fail 1",
 	"cpu_interrupts_v2/rom_singles/3-nmi_and_irq.nes":       "fail 1",
 	"cpu_interrupts_v2/rom_singles/4-irq_and_dma.nes":       "fail 1",
 	"cpu_interrupts_v2/rom_singles/5-branch_delays_irq.nes": "fail 1",
-	"instr_misc/rom_singles/03-dummy_reads.nes":             "fail 3",
-	"instr_misc/rom_singles/04-dummy_reads_apu.nes":         "fail 2",
-	"ppu_read_buffer/test_ppu_read_buffer.nes":              "fail 35",
+	"ppu_read_buffer/test_ppu_read_buffer.nes":              "fail 72",
 	"sprite_overflow_tests/3.Timing.nes":                    "fail 5",
 	"sprite_overflow_tests/4.Obscure.nes":                   "fail 2",
 }

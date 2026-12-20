@@ -152,30 +152,56 @@ var instructionNames = [256]string{
 }
 
 type CPU struct {
-	Memory           // memory interface
-	Cycles    uint64 // number of cycles
-	PC        uint16 // program counter
-	SP        byte   // stack pointer
-	A         byte   // accumulator
-	X         byte   // x register
-	Y         byte   // y register
-	C         byte   // carry flag
-	Z         byte   // zero flag
-	I         byte   // interrupt disable flag
-	D         byte   // decimal mode flag
-	B         byte   // break command flag
-	U         byte   // unused flag
-	V         byte   // overflow flag
-	N         byte   // negative flag
-	interrupt byte   // interrupt type to perform
-	stall     int    // number of cycles to stall
+	Memory        // memory interface
+	Cycles uint64 // number of cycles
+	PC     uint16 // program counter
+	SP     byte   // stack pointer
+	A      byte   // accumulator
+	X      byte   // x register
+	Y      byte   // y register
+	C      byte   // carry flag
+	Z      byte   // zero flag
+	I      byte   // interrupt disable flag
+	D      byte   // decimal mode flag
+	B      byte   // break command flag
+	U      byte   // unused flag
+	V      byte   // overflow flag
+	N      byte   // negative flag
+	stall  int    // number of cycles to stall
 
+	console *Console
 	irqLine func() bool // level-triggered IRQ sources (APU)
-	pollI   byte        // I flag as seen by the last interrupt poll
 
-	stepStart   uint64 // Cycles at the start of the current Step
-	accessCycle uint64 // cycle on which the current instruction accesses data
+	// interrupt lines, sampled every cycle (see endCycle)
+	nmiPending  bool // NMI edge seen, not yet sampled
+	needNMI     bool
+	prevNeedNMI bool
+	runIRQ      bool
+	prevRunIRQ  bool
+	mapperIRQ   bool // the mapper's IRQ line
 	table       [256]func(*stepInfo)
+}
+
+// Instruction access kinds, which decide the dummy reads of indexed
+// addressing modes.
+const (
+	kindRead = iota
+	kindWrite
+	kindRMW
+)
+
+var instructionKinds [256]byte
+
+func init() {
+	for op, name := range instructionNames {
+		switch name {
+		case "STA", "STX", "STY", "SAX", "SHX", "SHY", "AHX", "TAS":
+			instructionKinds[op] = kindWrite
+		case "ASL", "LSR", "ROL", "ROR", "INC", "DEC",
+			"SLO", "RLA", "SRE", "RRA", "DCP", "ISC":
+			instructionKinds[op] = kindRMW
+		}
+	}
 }
 
 func init() {
@@ -197,7 +223,7 @@ func init() {
 }
 
 func NewCPU(console *Console) *CPU {
-	cpu := CPU{Memory: NewCPUMemory(console)}
+	cpu := CPU{Memory: NewCPUMemory(console), console: console}
 	cpu.createTable()
 	cpu.Reset()
 	return &cpu
@@ -256,8 +282,13 @@ func (cpu *CPU) Save(encoder *gob.Encoder) error {
 	encoder.Encode(cpu.U)
 	encoder.Encode(cpu.V)
 	encoder.Encode(cpu.N)
-	encoder.Encode(cpu.interrupt)
 	encoder.Encode(cpu.stall)
+	encoder.Encode(cpu.nmiPending)
+	encoder.Encode(cpu.needNMI)
+	encoder.Encode(cpu.prevNeedNMI)
+	encoder.Encode(cpu.runIRQ)
+	encoder.Encode(cpu.prevRunIRQ)
+	encoder.Encode(cpu.mapperIRQ)
 	return nil
 }
 
@@ -276,8 +307,13 @@ func (cpu *CPU) Load(decoder *gob.Decoder) error {
 	decoder.Decode(&cpu.U)
 	decoder.Decode(&cpu.V)
 	decoder.Decode(&cpu.N)
-	decoder.Decode(&cpu.interrupt)
 	decoder.Decode(&cpu.stall)
+	decoder.Decode(&cpu.nmiPending)
+	decoder.Decode(&cpu.needNMI)
+	decoder.Decode(&cpu.prevNeedNMI)
+	decoder.Decode(&cpu.runIRQ)
+	decoder.Decode(&cpu.prevRunIRQ)
+	decoder.Decode(&cpu.mapperIRQ)
 	return nil
 }
 
@@ -314,15 +350,6 @@ func pagesDiffer(a, b uint16) bool {
 	return a&0xFF00 != b&0xFF00
 }
 
-// addBranchCycles adds a cycle for taking a branch and adds another cycle
-// if the branch jumps to a new page
-func (cpu *CPU) addBranchCycles(info *stepInfo) {
-	cpu.Cycles++
-	if pagesDiffer(info.pc, info.address) {
-		cpu.Cycles++
-	}
-}
-
 func (cpu *CPU) compare(a, b byte) {
 	cpu.setZN(a - b)
 	if a >= b {
@@ -339,26 +366,16 @@ func (cpu *CPU) Read16(address uint16) uint16 {
 	return hi<<8 | lo
 }
 
-// read16bug emulates a 6502 bug that caused the low byte to wrap without
-// incrementing the high byte
-func (cpu *CPU) read16bug(address uint16) uint16 {
-	a := address
-	b := (a & 0xFF00) | uint16(byte(a)+1)
-	lo := cpu.Read(a)
-	hi := cpu.Read(b)
-	return uint16(hi)<<8 | uint16(lo)
-}
-
 // push pushes a byte onto the stack
 func (cpu *CPU) push(value byte) {
-	cpu.Write(0x100|uint16(cpu.SP), value)
+	cpu.write(0x100|uint16(cpu.SP), value)
 	cpu.SP--
 }
 
 // pull pops a byte from the stack
 func (cpu *CPU) pull() byte {
 	cpu.SP++
-	return cpu.Read(0x100 | uint16(cpu.SP))
+	return cpu.read(0x100 | uint16(cpu.SP))
 }
 
 // push16 pushes two bytes onto the stack
@@ -426,132 +443,254 @@ func (cpu *CPU) setZN(value byte) {
 	cpu.setN(value)
 }
 
-// triggerNMI causes a non-maskable interrupt to occur on the next cycle
+// triggerNMI is called by the PPU when its NMI output goes active.
 func (cpu *CPU) triggerNMI() {
-	cpu.interrupt = interruptNMI
+	cpu.nmiPending = true
 }
 
-// triggerIRQ causes an IRQ interrupt to occur on the next cycle
+// triggerIRQ asserts the mapper's IRQ line until clearIRQ is called.
 func (cpu *CPU) triggerIRQ() {
-	if cpu.I == 0 {
-		cpu.interrupt = interruptIRQ
-	}
+	cpu.mapperIRQ = true
+}
+
+// clearIRQ releases the mapper's IRQ line (the mapper acknowledged it).
+func (cpu *CPU) clearIRQ() {
+	cpu.mapperIRQ = false
 }
 
 // stepInfo contains information that the instruction functions use
 type stepInfo struct {
 	address uint16
-	pc      uint16
 	mode    byte
 }
 
-// Step executes a single CPU instruction
+// Bus access. Every CPU cycle is a memory read or write: each one runs the
+// PPU for 3 dots, performs the access, runs the APU for one cycle, and
+// samples the interrupt lines, as the hardware does on every cycle.
+
+func (cpu *CPU) read(address uint16) byte {
+	cpu.console.runPPU(ppuDotsBeforeAccess)
+	value := cpu.Memory.Read(address)
+	cpu.endCycle()
+	return value
+}
+
+func (cpu *CPU) write(address uint16, value byte) {
+	cpu.console.runPPU(ppuDotsBeforeAccess)
+	cpu.Memory.Write(address, value)
+	cpu.endCycle()
+	if address == 0x4014 {
+		cpu.oamDMA(value)
+	}
+}
+
+func (cpu *CPU) endCycle() {
+	cpu.console.runPPU(3 - ppuDotsBeforeAccess)
+	cpu.console.APU.Step()
+	cpu.Cycles++
+	// interrupt lines are sampled every cycle; an instruction acts on what
+	// was sampled one cycle before its end
+	cpu.prevNeedNMI = cpu.needNMI
+	if cpu.nmiPending {
+		cpu.nmiPending = false
+		cpu.needNMI = true
+	}
+	cpu.prevRunIRQ = cpu.runIRQ
+	cpu.runIRQ = cpu.I == 0 && (cpu.mapperIRQ || (cpu.irqLine != nil && cpu.irqLine()))
+}
+
+// oamDMA copies a page of CPU memory to sprite memory: the CPU halts for
+// one cycle (two if the DMA starts on an odd cycle), then does 256
+// read/write pairs.
+func (cpu *CPU) oamDMA(page byte) {
+	cpu.read(cpu.PC)
+	if cpu.Cycles%2 == 1 {
+		cpu.read(cpu.PC)
+	}
+	address := uint16(page) << 8
+	for i := range 256 {
+		value := cpu.read(address + uint16(i))
+		cpu.write(0x2004, value)
+	}
+}
+
+func (cpu *CPU) read16(address uint16) uint16 {
+	lo := uint16(cpu.read(address))
+	hi := uint16(cpu.read(address + 1))
+	return hi<<8 | lo
+}
+
+// fetch reads the byte at PC and advances PC.
+func (cpu *CPU) fetch() byte {
+	value := cpu.read(cpu.PC)
+	cpu.PC++
+	return value
+}
+
+// Step executes a single CPU instruction (or interrupt sequence, or one
+// stall cycle) and returns the number of CPU cycles it took.
 func (cpu *CPU) Step() int {
+	start := cpu.Cycles
 	if cpu.stall > 0 {
 		cpu.stall--
-		return 1
+		cpu.read(cpu.PC)
+		return int(cpu.Cycles - start)
+	}
+	if cpu.prevNeedNMI || cpu.prevRunIRQ {
+		cpu.interruptSequence(false)
+		return int(cpu.Cycles - start)
 	}
 
-	cycles := cpu.Cycles
-	cpu.stepStart = cycles
-
-	// The CPU polls for IRQ during an instruction's last cycle, before
-	// CLI, SEI or PLP change the I flag, so those take effect one
-	// instruction late.
-	if cpu.interrupt == interruptNone && cpu.pollI == 0 && cpu.irqLine != nil && cpu.irqLine() {
-		cpu.interrupt = interruptIRQ
-	}
-
-	switch cpu.interrupt {
-	case interruptNMI:
-		cpu.nmi()
-	case interruptIRQ:
-		cpu.irq()
-	}
-	cpu.interrupt = interruptNone
-
-	opcode := cpu.Read(cpu.PC)
+	opcode := cpu.fetch()
 	mode := instructionModes[opcode]
+	kind := instructionKinds[opcode]
 
 	var address uint16
-	var pageCrossed bool
 	switch mode {
-	case modeAbsolute:
-		address = cpu.Read16(cpu.PC + 1)
-	case modeAbsoluteX:
-		address = cpu.Read16(cpu.PC+1) + uint16(cpu.X)
-		pageCrossed = pagesDiffer(address-uint16(cpu.X), address)
-	case modeAbsoluteY:
-		address = cpu.Read16(cpu.PC+1) + uint16(cpu.Y)
-		pageCrossed = pagesDiffer(address-uint16(cpu.Y), address)
-	case modeAccumulator:
-		address = 0
+	case modeImplied, modeAccumulator:
+		cpu.read(cpu.PC) // dummy read of the next byte
 	case modeImmediate:
-		address = cpu.PC + 1
-	case modeImplied:
-		address = 0
-	case modeIndexedIndirect:
-		address = cpu.read16bug(uint16(cpu.Read(cpu.PC+1) + cpu.X))
-	case modeIndirect:
-		address = cpu.read16bug(cpu.Read16(cpu.PC + 1))
-	case modeIndirectIndexed:
-		address = cpu.read16bug(uint16(cpu.Read(cpu.PC+1))) + uint16(cpu.Y)
-		pageCrossed = pagesDiffer(address-uint16(cpu.Y), address)
-	case modeRelative:
-		offset := uint16(cpu.Read(cpu.PC + 1))
-		if offset < 0x80 {
-			address = cpu.PC + 2 + offset
-		} else {
-			address = cpu.PC + 2 + offset - 0x100
-		}
+		address = cpu.PC
+		cpu.PC++
 	case modeZeroPage:
-		address = uint16(cpu.Read(cpu.PC + 1))
-	case modeZeroPageX:
-		address = uint16(cpu.Read(cpu.PC+1)+cpu.X) & 0xff
-	case modeZeroPageY:
-		address = uint16(cpu.Read(cpu.PC+1)+cpu.Y) & 0xff
+		address = uint16(cpu.fetch())
+	case modeZeroPageX, modeZeroPageY:
+		base := cpu.fetch()
+		cpu.read(uint16(base)) // dummy read while adding the index
+		index := cpu.X
+		if mode == modeZeroPageY {
+			index = cpu.Y
+		}
+		address = uint16(base + index)
+	case modeAbsolute:
+		if opcode == 0x20 { // JSR has its own cycle order
+			cpu.jsrSequence()
+			return int(cpu.Cycles - start)
+		}
+		lo := uint16(cpu.fetch())
+		hi := uint16(cpu.fetch())
+		address = hi<<8 | lo
+	case modeAbsoluteX, modeAbsoluteY:
+		lo := uint16(cpu.fetch())
+		hi := uint16(cpu.fetch())
+		index := uint16(cpu.X)
+		if mode == modeAbsoluteY {
+			index = uint16(cpu.Y)
+		}
+		base := hi<<8 | lo
+		address = base + index
+		if kind != kindRead || pagesDiffer(base, address) {
+			// read from the address before the high byte is fixed up
+			cpu.read(base&0xFF00 | address&0x00FF)
+		}
+	case modeIndexedIndirect:
+		pointer := cpu.fetch()
+		cpu.read(uint16(pointer)) // dummy read while adding X
+		pointer += cpu.X
+		lo := uint16(cpu.read(uint16(pointer)))
+		hi := uint16(cpu.read(uint16(pointer + 1)))
+		address = hi<<8 | lo
+	case modeIndirectIndexed:
+		pointer := cpu.fetch()
+		lo := uint16(cpu.read(uint16(pointer)))
+		hi := uint16(cpu.read(uint16(pointer + 1)))
+		base := hi<<8 | lo
+		address = base + uint16(cpu.Y)
+		if kind != kindRead || pagesDiffer(base, address) {
+			cpu.read(base&0xFF00 | address&0x00FF)
+		}
+	case modeIndirect:
+		lo := uint16(cpu.fetch())
+		hi := uint16(cpu.fetch())
+		pointer := hi<<8 | lo
+		// 6502 bug: the high byte is read without carrying into the page
+		target := uint16(cpu.read(pointer))
+		target |= uint16(cpu.read(pointer&0xFF00|uint16(byte(pointer)+1))) << 8
+		address = target
+	case modeRelative:
+		offset := uint16(cpu.fetch())
+		if offset < 0x80 {
+			address = cpu.PC + offset
+		} else {
+			address = cpu.PC + offset - 0x100
+		}
 	}
 
-	cpu.PC += uint16(instructionSizes[opcode])
-	cpu.Cycles += uint64(instructionCycles[opcode])
-	if pageCrossed {
-		cpu.Cycles += uint64(instructionPageCycles[opcode])
-	}
-	// loads and stores access their operand on the instruction's last cycle
-	cpu.accessCycle = cpu.Cycles - 1
-	info := &stepInfo{address, cpu.PC, mode}
-	iBefore := cpu.I
-	cpu.table[opcode](info)
-	cpu.pollI = iBefore
-	if opcode == 0x40 { // RTI restores I before the poll
-		cpu.pollI = cpu.I
-	}
-
-	return int(cpu.Cycles - cycles)
+	cpu.table[opcode](&stepInfo{address, mode})
+	return int(cpu.Cycles - start)
 }
 
-// NMI - Non-Maskable Interrupt
-func (cpu *CPU) nmi() {
-	cpu.push16(cpu.PC)
-	cpu.php(nil)
-	cpu.PC = cpu.Read16(0xFFFA)
+// interruptSequence runs the 7-cycle interrupt sequence for NMI, IRQ or
+// (brk) BRK. The vector is chosen when the status is pushed, so an NMI
+// that arrives during the sequence takes it over ("hijacking").
+func (cpu *CPU) interruptSequence(brk bool) {
+	if brk {
+		// Step's implied-mode dummy read already read the padding byte
+		cpu.PC++
+	} else {
+		cpu.read(cpu.PC)
+		cpu.read(cpu.PC)
+	}
+	cpu.push(byte(cpu.PC >> 8))
+	cpu.push(byte(cpu.PC))
+	vector := uint16(0xFFFE)
+	if cpu.needNMI {
+		cpu.needNMI = false
+		vector = 0xFFFA
+	}
+	flags := cpu.Flags() | 0x20
+	if brk {
+		flags |= 0x10
+	} else {
+		flags &^= 0x10
+	}
+	cpu.push(flags)
 	cpu.I = 1
-	cpu.Cycles += 7
+	cpu.PC = cpu.read16(vector)
+	// the first instruction of the handler always runs before another
+	// interrupt is taken
+	cpu.prevNeedNMI = false
 }
 
-// IRQ - IRQ Interrupt
-func (cpu *CPU) irq() {
-	cpu.push16(cpu.PC)
-	cpu.php(nil)
-	cpu.PC = cpu.Read16(0xFFFE)
-	cpu.I = 1
-	cpu.Cycles += 7
+// jsrSequence: fetch low byte, dummy stack read, push PC, fetch high byte.
+func (cpu *CPU) jsrSequence() {
+	lo := uint16(cpu.fetch())
+	cpu.read(0x100 | uint16(cpu.SP))
+	cpu.push(byte(cpu.PC >> 8))
+	cpu.push(byte(cpu.PC))
+	hi := uint16(cpu.read(cpu.PC))
+	cpu.PC = hi<<8 | lo
+}
+
+// rmw performs a read-modify-write on memory: read, write the original
+// value back (the 6502's dummy write), then write the result.
+func (cpu *CPU) rmw(address uint16, f func(byte) byte) byte {
+	value := cpu.read(address)
+	cpu.write(address, value)
+	value = f(value)
+	cpu.write(address, value)
+	return value
+}
+
+// branch takes a branch: one extra cycle, plus one more if the target is
+// on another page.
+func (cpu *CPU) branch(info *stepInfo) {
+	// a taken branch that stays on the page does not poll for interrupts
+	// on its last cycle, delaying an IRQ that just arrived
+	if cpu.runIRQ && !cpu.prevRunIRQ {
+		cpu.runIRQ = false
+	}
+	cpu.read(cpu.PC)
+	if pagesDiffer(cpu.PC, info.address) {
+		cpu.read(cpu.PC&0xFF00 | info.address&0x00FF)
+	}
+	cpu.PC = info.address
 }
 
 // ADC - Add with Carry
 func (cpu *CPU) adc(info *stepInfo) {
 	a := cpu.A
-	b := cpu.Read(info.address)
+	b := cpu.read(info.address)
 	c := cpu.C
 	cpu.A = a + b + c
 	cpu.setZN(cpu.A)
@@ -569,7 +708,7 @@ func (cpu *CPU) adc(info *stepInfo) {
 
 // AND - Logical AND
 func (cpu *CPU) and(info *stepInfo) {
-	cpu.A = cpu.A & cpu.Read(info.address)
+	cpu.A = cpu.A & cpu.read(info.address)
 	cpu.setZN(cpu.A)
 }
 
@@ -579,42 +718,39 @@ func (cpu *CPU) asl(info *stepInfo) {
 		cpu.C = (cpu.A >> 7) & 1
 		cpu.A <<= 1
 		cpu.setZN(cpu.A)
-	} else {
-		value := cpu.Read(info.address)
-		cpu.C = (value >> 7) & 1
-		value <<= 1
-		cpu.Write(info.address, value)
-		cpu.setZN(value)
+		return
 	}
+	value := cpu.rmw(info.address, func(v byte) byte {
+		cpu.C = (v >> 7) & 1
+		return v << 1
+	})
+	cpu.setZN(value)
 }
 
 // BCC - Branch if Carry Clear
 func (cpu *CPU) bcc(info *stepInfo) {
 	if cpu.C == 0 {
-		cpu.PC = info.address
-		cpu.addBranchCycles(info)
+		cpu.branch(info)
 	}
 }
 
 // BCS - Branch if Carry Set
 func (cpu *CPU) bcs(info *stepInfo) {
 	if cpu.C != 0 {
-		cpu.PC = info.address
-		cpu.addBranchCycles(info)
+		cpu.branch(info)
 	}
 }
 
 // BEQ - Branch if Equal
 func (cpu *CPU) beq(info *stepInfo) {
 	if cpu.Z != 0 {
-		cpu.PC = info.address
-		cpu.addBranchCycles(info)
+		cpu.branch(info)
 	}
 }
 
 // BIT - Bit Test
 func (cpu *CPU) bit(info *stepInfo) {
-	value := cpu.Read(info.address)
+	value := cpu.read(info.address)
 	cpu.V = (value >> 6) & 1
 	cpu.setZ(value & cpu.A)
 	cpu.setN(value)
@@ -623,48 +759,40 @@ func (cpu *CPU) bit(info *stepInfo) {
 // BMI - Branch if Minus
 func (cpu *CPU) bmi(info *stepInfo) {
 	if cpu.N != 0 {
-		cpu.PC = info.address
-		cpu.addBranchCycles(info)
+		cpu.branch(info)
 	}
 }
 
 // BNE - Branch if Not Equal
 func (cpu *CPU) bne(info *stepInfo) {
 	if cpu.Z == 0 {
-		cpu.PC = info.address
-		cpu.addBranchCycles(info)
+		cpu.branch(info)
 	}
 }
 
 // BPL - Branch if Positive
 func (cpu *CPU) bpl(info *stepInfo) {
 	if cpu.N == 0 {
-		cpu.PC = info.address
-		cpu.addBranchCycles(info)
+		cpu.branch(info)
 	}
 }
 
 // BRK - Force Interrupt
 func (cpu *CPU) brk(info *stepInfo) {
-	cpu.push16(cpu.PC)
-	cpu.php(info)
-	cpu.sei(info)
-	cpu.PC = cpu.Read16(0xFFFE)
+	cpu.interruptSequence(true)
 }
 
 // BVC - Branch if Overflow Clear
 func (cpu *CPU) bvc(info *stepInfo) {
 	if cpu.V == 0 {
-		cpu.PC = info.address
-		cpu.addBranchCycles(info)
+		cpu.branch(info)
 	}
 }
 
 // BVS - Branch if Overflow Set
 func (cpu *CPU) bvs(info *stepInfo) {
 	if cpu.V != 0 {
-		cpu.PC = info.address
-		cpu.addBranchCycles(info)
+		cpu.branch(info)
 	}
 }
 
@@ -690,27 +818,25 @@ func (cpu *CPU) clv(info *stepInfo) {
 
 // CMP - Compare
 func (cpu *CPU) cmp(info *stepInfo) {
-	value := cpu.Read(info.address)
+	value := cpu.read(info.address)
 	cpu.compare(cpu.A, value)
 }
 
 // CPX - Compare X Register
 func (cpu *CPU) cpx(info *stepInfo) {
-	value := cpu.Read(info.address)
+	value := cpu.read(info.address)
 	cpu.compare(cpu.X, value)
 }
 
 // CPY - Compare Y Register
 func (cpu *CPU) cpy(info *stepInfo) {
-	value := cpu.Read(info.address)
+	value := cpu.read(info.address)
 	cpu.compare(cpu.Y, value)
 }
 
 // DEC - Decrement Memory
 func (cpu *CPU) dec(info *stepInfo) {
-	value := cpu.Read(info.address) - 1
-	cpu.Write(info.address, value)
-	cpu.setZN(value)
+	cpu.setZN(cpu.rmw(info.address, func(v byte) byte { return v - 1 }))
 }
 
 // DEX - Decrement X Register
@@ -727,15 +853,13 @@ func (cpu *CPU) dey(info *stepInfo) {
 
 // EOR - Exclusive OR
 func (cpu *CPU) eor(info *stepInfo) {
-	cpu.A = cpu.A ^ cpu.Read(info.address)
+	cpu.A = cpu.A ^ cpu.read(info.address)
 	cpu.setZN(cpu.A)
 }
 
 // INC - Increment Memory
 func (cpu *CPU) inc(info *stepInfo) {
-	value := cpu.Read(info.address) + 1
-	cpu.Write(info.address, value)
-	cpu.setZN(value)
+	cpu.setZN(cpu.rmw(info.address, func(v byte) byte { return v + 1 }))
 }
 
 // INX - Increment X Register
@@ -757,25 +881,24 @@ func (cpu *CPU) jmp(info *stepInfo) {
 
 // JSR - Jump to Subroutine
 func (cpu *CPU) jsr(info *stepInfo) {
-	cpu.push16(cpu.PC - 1)
-	cpu.PC = info.address
+	// handled by jsrSequence in Step
 }
 
 // LDA - Load Accumulator
 func (cpu *CPU) lda(info *stepInfo) {
-	cpu.A = cpu.Read(info.address)
+	cpu.A = cpu.read(info.address)
 	cpu.setZN(cpu.A)
 }
 
 // LDX - Load X Register
 func (cpu *CPU) ldx(info *stepInfo) {
-	cpu.X = cpu.Read(info.address)
+	cpu.X = cpu.read(info.address)
 	cpu.setZN(cpu.X)
 }
 
 // LDY - Load Y Register
 func (cpu *CPU) ldy(info *stepInfo) {
-	cpu.Y = cpu.Read(info.address)
+	cpu.Y = cpu.read(info.address)
 	cpu.setZN(cpu.Y)
 }
 
@@ -785,22 +908,25 @@ func (cpu *CPU) lsr(info *stepInfo) {
 		cpu.C = cpu.A & 1
 		cpu.A >>= 1
 		cpu.setZN(cpu.A)
-	} else {
-		value := cpu.Read(info.address)
-		cpu.C = value & 1
-		value >>= 1
-		cpu.Write(info.address, value)
-		cpu.setZN(value)
+		return
 	}
+	value := cpu.rmw(info.address, func(v byte) byte {
+		cpu.C = v & 1
+		return v >> 1
+	})
+	cpu.setZN(value)
 }
 
-// NOP - No Operation
+// NOP - No Operation (the unofficial NOPs with an operand still read it)
 func (cpu *CPU) nop(info *stepInfo) {
+	if info.mode != modeImplied {
+		cpu.read(info.address)
+	}
 }
 
 // ORA - Logical Inclusive OR
 func (cpu *CPU) ora(info *stepInfo) {
-	cpu.A = cpu.A | cpu.Read(info.address)
+	cpu.A = cpu.A | cpu.read(info.address)
 	cpu.setZN(cpu.A)
 }
 
@@ -816,12 +942,14 @@ func (cpu *CPU) php(info *stepInfo) {
 
 // PLA - Pull Accumulator
 func (cpu *CPU) pla(info *stepInfo) {
+	cpu.read(0x100 | uint16(cpu.SP))
 	cpu.A = cpu.pull()
 	cpu.setZN(cpu.A)
 }
 
 // PLP - Pull Processor Status
 func (cpu *CPU) plp(info *stepInfo) {
+	cpu.read(0x100 | uint16(cpu.SP))
 	cpu.SetFlags(cpu.pull()&0xEF | 0x20)
 }
 
@@ -832,14 +960,14 @@ func (cpu *CPU) rol(info *stepInfo) {
 		cpu.C = (cpu.A >> 7) & 1
 		cpu.A = (cpu.A << 1) | c
 		cpu.setZN(cpu.A)
-	} else {
-		c := cpu.C
-		value := cpu.Read(info.address)
-		cpu.C = (value >> 7) & 1
-		value = (value << 1) | c
-		cpu.Write(info.address, value)
-		cpu.setZN(value)
+		return
 	}
+	value := cpu.rmw(info.address, func(v byte) byte {
+		c := cpu.C
+		cpu.C = (v >> 7) & 1
+		return v<<1 | c
+	})
+	cpu.setZN(value)
 }
 
 // ROR - Rotate Right
@@ -849,31 +977,39 @@ func (cpu *CPU) ror(info *stepInfo) {
 		cpu.C = cpu.A & 1
 		cpu.A = (cpu.A >> 1) | (c << 7)
 		cpu.setZN(cpu.A)
-	} else {
-		c := cpu.C
-		value := cpu.Read(info.address)
-		cpu.C = value & 1
-		value = (value >> 1) | (c << 7)
-		cpu.Write(info.address, value)
-		cpu.setZN(value)
+		return
 	}
+	value := cpu.rmw(info.address, func(v byte) byte {
+		c := cpu.C
+		cpu.C = v & 1
+		return v>>1 | c<<7
+	})
+	cpu.setZN(value)
 }
 
 // RTI - Return from Interrupt
 func (cpu *CPU) rti(info *stepInfo) {
+	cpu.read(0x100 | uint16(cpu.SP))
 	cpu.SetFlags(cpu.pull()&0xEF | 0x20)
-	cpu.PC = cpu.pull16()
+	lo := uint16(cpu.pull())
+	hi := uint16(cpu.pull())
+	cpu.PC = hi<<8 | lo
 }
 
 // RTS - Return from Subroutine
 func (cpu *CPU) rts(info *stepInfo) {
-	cpu.PC = cpu.pull16() + 1
+	cpu.read(0x100 | uint16(cpu.SP))
+	lo := uint16(cpu.pull())
+	hi := uint16(cpu.pull())
+	cpu.PC = hi<<8 | lo
+	cpu.read(cpu.PC)
+	cpu.PC++
 }
 
 // SBC - Subtract with Carry
 func (cpu *CPU) sbc(info *stepInfo) {
 	a := cpu.A
-	b := cpu.Read(info.address)
+	b := cpu.read(info.address)
 	c := cpu.C
 	cpu.A = a - b - (1 - c)
 	cpu.setZN(cpu.A)
@@ -906,17 +1042,17 @@ func (cpu *CPU) sei(info *stepInfo) {
 
 // STA - Store Accumulator
 func (cpu *CPU) sta(info *stepInfo) {
-	cpu.Write(info.address, cpu.A)
+	cpu.write(info.address, cpu.A)
 }
 
 // STX - Store X Register
 func (cpu *CPU) stx(info *stepInfo) {
-	cpu.Write(info.address, cpu.X)
+	cpu.write(info.address, cpu.X)
 }
 
 // STY - Store Y Register
 func (cpu *CPU) sty(info *stepInfo) {
-	cpu.Write(info.address, cpu.Y)
+	cpu.write(info.address, cpu.Y)
 }
 
 // TAX - Transfer Accumulator to X
@@ -978,7 +1114,7 @@ func (cpu *CPU) adcValue(b byte) {
 
 // ALR (ASR) - AND immediate, then LSR A
 func (cpu *CPU) alr(info *stepInfo) {
-	cpu.A &= cpu.Read(info.address)
+	cpu.A &= cpu.read(info.address)
 	cpu.C = cpu.A & 1
 	cpu.A >>= 1
 	cpu.setZN(cpu.A)
@@ -986,14 +1122,14 @@ func (cpu *CPU) alr(info *stepInfo) {
 
 // ANC - AND immediate, copy N into C
 func (cpu *CPU) anc(info *stepInfo) {
-	cpu.A &= cpu.Read(info.address)
+	cpu.A &= cpu.read(info.address)
 	cpu.setZN(cpu.A)
 	cpu.C = cpu.N
 }
 
 // ARR - AND immediate, then ROR A with odd flags
 func (cpu *CPU) arr(info *stepInfo) {
-	cpu.A &= cpu.Read(info.address)
+	cpu.A &= cpu.read(info.address)
 	cpu.A = cpu.A>>1 | cpu.C<<7
 	cpu.setZN(cpu.A)
 	cpu.C = (cpu.A >> 6) & 1
@@ -1002,7 +1138,7 @@ func (cpu *CPU) arr(info *stepInfo) {
 
 // AXS (SBX) - X = (A AND X) - immediate, without borrow
 func (cpu *CPU) axs(info *stepInfo) {
-	value := cpu.Read(info.address)
+	value := cpu.read(info.address)
 	ax := cpu.A & cpu.X
 	cpu.X = ax - value
 	cpu.setZN(cpu.X)
@@ -1015,15 +1151,13 @@ func (cpu *CPU) axs(info *stepInfo) {
 
 // DCP - DEC memory, then CMP
 func (cpu *CPU) dcp(info *stepInfo) {
-	value := cpu.Read(info.address) - 1
-	cpu.Write(info.address, value)
+	value := cpu.rmw(info.address, func(v byte) byte { return v - 1 })
 	cpu.compare(cpu.A, value)
 }
 
 // ISC (ISB) - INC memory, then SBC
 func (cpu *CPU) isc(info *stepInfo) {
-	value := cpu.Read(info.address) + 1
-	cpu.Write(info.address, value)
+	value := cpu.rmw(info.address, func(v byte) byte { return v + 1 })
 	cpu.adcValue(value ^ 0xFF)
 }
 
@@ -1034,7 +1168,7 @@ func (cpu *CPU) kil(info *stepInfo) {
 
 // LAS - A, X and SP = memory AND SP
 func (cpu *CPU) las(info *stepInfo) {
-	value := cpu.Read(info.address) & cpu.SP
+	value := cpu.read(info.address) & cpu.SP
 	cpu.A, cpu.X, cpu.SP = value, value, value
 	cpu.setZN(value)
 }
@@ -1043,53 +1177,53 @@ func (cpu *CPU) las(info *stepInfo) {
 // unstable on 6502s in general; on the NES's CPU it behaves as
 // A = X = immediate, which is what blargg's instr_test expects.
 func (cpu *CPU) lax(info *stepInfo) {
-	value := cpu.Read(info.address)
+	value := cpu.read(info.address)
 	cpu.A, cpu.X = value, value
 	cpu.setZN(value)
 }
 
 // RLA - ROL memory, then AND
 func (cpu *CPU) rla(info *stepInfo) {
-	value := cpu.Read(info.address)
-	c := cpu.C
-	cpu.C = value >> 7
-	value = value<<1 | c
-	cpu.Write(info.address, value)
+	value := cpu.rmw(info.address, func(v byte) byte {
+		c := cpu.C
+		cpu.C = v >> 7
+		return v<<1 | c
+	})
 	cpu.A &= value
 	cpu.setZN(cpu.A)
 }
 
 // RRA - ROR memory, then ADC
 func (cpu *CPU) rra(info *stepInfo) {
-	value := cpu.Read(info.address)
-	c := cpu.C
-	cpu.C = value & 1
-	value = value>>1 | c<<7
-	cpu.Write(info.address, value)
+	value := cpu.rmw(info.address, func(v byte) byte {
+		c := cpu.C
+		cpu.C = v & 1
+		return v>>1 | c<<7
+	})
 	cpu.adcValue(value)
 }
 
 // SAX - store A AND X
 func (cpu *CPU) sax(info *stepInfo) {
-	cpu.Write(info.address, cpu.A&cpu.X)
+	cpu.write(info.address, cpu.A&cpu.X)
 }
 
 // SLO - ASL memory, then ORA
 func (cpu *CPU) slo(info *stepInfo) {
-	value := cpu.Read(info.address)
-	cpu.C = value >> 7
-	value <<= 1
-	cpu.Write(info.address, value)
+	value := cpu.rmw(info.address, func(v byte) byte {
+		cpu.C = v >> 7
+		return v << 1
+	})
 	cpu.A |= value
 	cpu.setZN(cpu.A)
 }
 
 // SRE - LSR memory, then EOR
 func (cpu *CPU) sre(info *stepInfo) {
-	value := cpu.Read(info.address)
-	cpu.C = value & 1
-	value >>= 1
-	cpu.Write(info.address, value)
+	value := cpu.rmw(info.address, func(v byte) byte {
+		cpu.C = v & 1
+		return v >> 1
+	})
 	cpu.A ^= value
 	cpu.setZN(cpu.A)
 }
@@ -1104,7 +1238,7 @@ func (cpu *CPU) storeHigh(info *stepInfo, value byte, index byte) {
 	if pagesDiffer(base, address) {
 		address = uint16(value)<<8 | address&0xFF
 	}
-	cpu.Write(address, value)
+	cpu.write(address, value)
 }
 
 // AHX (SHA) - store A AND X AND (H+1)
@@ -1131,6 +1265,6 @@ func (cpu *CPU) tas(info *stepInfo) {
 // XAA (ANE) - unstable on hardware; the common model is
 // A = (A | 0xEE) AND X AND immediate
 func (cpu *CPU) xaa(info *stepInfo) {
-	cpu.A = (cpu.A | 0xEE) & cpu.X & cpu.Read(info.address)
+	cpu.A = (cpu.A | 0xEE) & cpu.X & cpu.read(info.address)
 	cpu.setZN(cpu.A)
 }

@@ -9,14 +9,6 @@ import (
 	"path"
 )
 
-// ppuAccessDot is how many of the 3 PPU dots in a CPU cycle run before the
-// CPU's memory access in that cycle.
-const ppuAccessDot = 3
-
-// apuAccessCycle is how many APU cycles of a CPU cycle run before the
-// CPU's memory access in that cycle (0 or 1).
-const apuAccessCycle = 0
-
 type Console struct {
 	CPU         *CPU
 	APU         *APU
@@ -26,11 +18,6 @@ type Console struct {
 	Controller2 *Controller
 	Mapper      Mapper
 	RAM         []byte
-
-	// PPU dots and APU cycles already run during the current CPU step
-	// (see syncPPU and syncAPU)
-	ppuDots   int
-	apuCycles int
 }
 
 func NewConsole(path string) (*Console, error) {
@@ -64,47 +51,21 @@ func (console *Console) Reset() {
 }
 
 func (console *Console) Step() int {
-	console.ppuDots = 0
-	console.apuCycles = 0
-	cpuCycles := console.CPU.Step()
-	console.runPPU(cpuCycles * 3)
-	console.runAPU(cpuCycles)
-	return cpuCycles
+	return console.CPU.Step()
 }
 
-// runPPU runs the PPU (and mapper) until it has done target dots in the
-// current CPU step.
-func (console *Console) runPPU(target int) {
-	for ; console.ppuDots < target; console.ppuDots++ {
+// runPPU runs the PPU (and mapper) for n dots.
+func (console *Console) runPPU(n int) {
+	for range n {
 		console.PPU.Step()
 		console.Mapper.Step()
 	}
 }
 
-// syncPPU brings the PPU up to the CPU cycle on which the current
-// instruction accesses memory, so PPU register reads and writes see the
-// PPU state of that exact cycle rather than of the instruction's start.
-func (console *Console) syncPPU() {
-	cpu := console.CPU
-	cycle := int(cpu.accessCycle - cpu.stepStart)
-	console.runPPU(cycle*3 + ppuAccessDot)
-}
-
-// runAPU runs the APU until it has done target cycles in the current CPU
-// step.
-func (console *Console) runAPU(target int) {
-	for ; console.apuCycles < target; console.apuCycles++ {
-		console.APU.Step()
-	}
-}
-
-// syncAPU brings the APU up to the CPU cycle on which the current
-// instruction accesses memory, like syncPPU.
-func (console *Console) syncAPU() {
-	cpu := console.CPU
-	cycle := int(cpu.accessCycle - cpu.stepStart)
-	console.runAPU(cycle + apuAccessCycle)
-}
+// ppuDotsBeforeAccess is how many of a CPU cycle's 3 PPU dots run before
+// the CPU's memory access; the rest run after it, before the interrupt
+// lines are sampled. Tuned against ppu_vbl_nmi and cpu_interrupts_v2.
+const ppuDotsBeforeAccess = 0
 
 func (console *Console) StepFrame() int {
 	cpuCycles := 0
@@ -178,7 +139,7 @@ type saveHeader struct {
 }
 
 // saveVersion changes whenever the save state layout does.
-const saveVersion = 3
+const saveVersion = 4
 
 func (console *Console) Save(encoder *gob.Encoder) error {
 	encoder.Encode(saveHeader{saveVersion})
