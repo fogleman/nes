@@ -28,21 +28,12 @@ const testFrameLimit = 60 * 60 // one emulated minute
 
 // knownFailures maps a test ROM path to the result it currently gives.
 var knownFailures = map[string]string{
-	"apu_test/rom_singles/1-len_ctr.nes":                    "fail 7",
-	"apu_test/rom_singles/2-len_table.nes":                  "fail 1",
-	"apu_test/rom_singles/3-irq_flag.nes":                   "fail 4",
-	"apu_test/rom_singles/4-jitter.nes":                     "fail 3",
-	"apu_test/rom_singles/5-len_timing.nes":                 "fail 2",
-	"apu_test/rom_singles/6-irq_flag_timing.nes":            "fail 3",
-	"apu_test/rom_singles/7-dmc_basics.nes":                 "fail 9",
-	"apu_test/rom_singles/8-dmc_rates.nes":                  "fail 3",
 	"cpu_exec_space/test_cpu_exec_space_apu.nes":            "fail 2",
 	"cpu_exec_space/test_cpu_exec_space_ppuio.nes":          "fail 3",
-	"cpu_interrupts_v2/rom_singles/1-cli_latency.nes":       "fail 3",
 	"cpu_interrupts_v2/rom_singles/2-nmi_and_brk.nes":       "fail 1",
 	"cpu_interrupts_v2/rom_singles/3-nmi_and_irq.nes":       "fail 1",
 	"cpu_interrupts_v2/rom_singles/4-irq_and_dma.nes":       "fail 1",
-	"cpu_interrupts_v2/rom_singles/5-branch_delays_irq.nes": "timeout",
+	"cpu_interrupts_v2/rom_singles/5-branch_delays_irq.nes": "fail 1",
 	"instr_misc/rom_singles/03-dummy_reads.nes":             "fail 3",
 	"instr_misc/rom_singles/04-dummy_reads_apu.nes":         "fail 2",
 	// 03-09 also exercise unofficial opcodes, which are stubs

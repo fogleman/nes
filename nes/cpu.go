@@ -170,6 +170,9 @@ type CPU struct {
 	interrupt byte   // interrupt type to perform
 	stall     int    // number of cycles to stall
 
+	irqLine func() bool // level-triggered IRQ sources (APU)
+	pollI   byte        // I flag as seen by the last interrupt poll
+
 	stepStart   uint64 // Cycles at the start of the current Step
 	accessCycle uint64 // cycle on which the current instruction accesses data
 	table       [256]func(*stepInfo)
@@ -434,6 +437,13 @@ func (cpu *CPU) Step() int {
 	cycles := cpu.Cycles
 	cpu.stepStart = cycles
 
+	// The CPU polls for IRQ during an instruction's last cycle, before
+	// CLI, SEI or PLP change the I flag, so those take effect one
+	// instruction late.
+	if cpu.interrupt == interruptNone && cpu.pollI == 0 && cpu.irqLine != nil && cpu.irqLine() {
+		cpu.interrupt = interruptIRQ
+	}
+
 	switch cpu.interrupt {
 	case interruptNMI:
 		cpu.nmi()
@@ -492,7 +502,12 @@ func (cpu *CPU) Step() int {
 	// loads and stores access their operand on the instruction's last cycle
 	cpu.accessCycle = cpu.Cycles - 1
 	info := &stepInfo{address, cpu.PC, mode}
+	iBefore := cpu.I
 	cpu.table[opcode](info)
+	cpu.pollI = iBefore
+	if opcode == 0x40 { // RTI restores I before the poll
+		cpu.pollI = cpu.I
+	}
 
 	return int(cpu.Cycles - cycles)
 }

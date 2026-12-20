@@ -2,8 +2,6 @@ package nes
 
 import "encoding/gob"
 
-const frameCounterRate = CPUFrequency / 240.0
-
 var lengthTable = []byte{
 	10, 254, 20, 2, 40, 4, 80, 6, 160, 8, 60, 10, 14, 12, 26, 14,
 	12, 16, 24, 18, 48, 20, 96, 22, 192, 24, 72, 26, 16, 28, 32, 30,
@@ -25,9 +23,23 @@ var noiseTable = []uint16{
 	4, 8, 16, 32, 64, 96, 128, 160, 202, 254, 380, 508, 762, 1016, 2034, 4068,
 }
 
-var dmcTable = []byte{
-	214, 190, 170, 160, 143, 127, 113, 107, 95, 80, 71, 64, 53, 42, 36, 27,
+// DMC output rates in CPU cycles per bit (NTSC)
+var dmcTable = []uint16{
+	428, 380, 340, 320, 286, 254, 226, 214, 190, 160, 142, 128, 106, 84, 72, 54,
 }
+
+// Frame sequencer steps, in CPU cycles since the sequencer was reset
+// (NTSC). Quarter frames clock envelopes and the triangle's linear
+// counter; half frames also clock length counters and sweeps.
+const (
+	frameStep1   = 7457
+	frameStep2   = 14913
+	frameStep3   = 22371
+	frameStep4   = 29829 // 4-step mode: last step (IRQ on 29828-29830)
+	frameStep5   = 37281 // 5-step mode: last step
+	frameLength4 = 29830
+	frameLength5 = 37282
+)
 
 var pulseTable [31]float32
 var tndTable [203]float32
@@ -53,9 +65,11 @@ type APU struct {
 	noise       Noise
 	dmc         DMC
 	cycle       uint64
-	framePeriod byte
-	frameValue  byte
-	frameIRQ    bool
+	framePeriod byte // 4 or 5 step sequence
+	frameCycle  int  // CPU cycles since the sequencer was reset
+	irqInhibit  bool // $4017 bit 6
+	frameIRQ    bool // frame interrupt flag ($4015 bit 6)
+	resetDelay  int  // CPU cycles until a $4017 write resets the sequencer
 	filterChain FilterChain
 }
 
@@ -67,14 +81,17 @@ func NewAPU(console *Console) *APU {
 	apu.pulse2.channel = 2
 	apu.framePeriod = 4
 	apu.dmc.cpu = console.CPU
+	apu.dmc.tickPeriod = dmcTable[0]
 	return &apu
 }
 
 func (apu *APU) Save(encoder *gob.Encoder) error {
 	encoder.Encode(apu.cycle)
 	encoder.Encode(apu.framePeriod)
-	encoder.Encode(apu.frameValue)
+	encoder.Encode(apu.frameCycle)
+	encoder.Encode(apu.irqInhibit)
 	encoder.Encode(apu.frameIRQ)
+	encoder.Encode(apu.resetDelay)
 	apu.pulse1.Save(encoder)
 	apu.pulse2.Save(encoder)
 	apu.triangle.Save(encoder)
@@ -86,8 +103,10 @@ func (apu *APU) Save(encoder *gob.Encoder) error {
 func (apu *APU) Load(decoder *gob.Decoder) error {
 	decoder.Decode(&apu.cycle)
 	decoder.Decode(&apu.framePeriod)
-	decoder.Decode(&apu.frameValue)
+	decoder.Decode(&apu.frameCycle)
+	decoder.Decode(&apu.irqInhibit)
 	decoder.Decode(&apu.frameIRQ)
+	decoder.Decode(&apu.resetDelay)
 	apu.pulse1.Load(decoder)
 	apu.pulse2.Load(decoder)
 	apu.triangle.Load(decoder)
@@ -101,11 +120,7 @@ func (apu *APU) Step() {
 	apu.cycle++
 	cycle2 := apu.cycle
 	apu.stepTimer()
-	f1 := int(float64(cycle1) / frameCounterRate)
-	f2 := int(float64(cycle2) / frameCounterRate)
-	if f1 != f2 {
-		apu.stepFrameCounter()
-	}
+	apu.stepFrameCounter()
 	s1 := int(float64(cycle1) / apu.sampleRate)
 	s2 := int(float64(cycle2) / apu.sampleRate)
 	if s1 != s2 {
@@ -132,39 +147,59 @@ func (apu *APU) output() float32 {
 	return pulseOut + tndOut
 }
 
-// mode 0:    mode 1:       function
-// ---------  -----------  -----------------------------
-//  - - - f    - - - - -    IRQ (if bit 6 is clear)
-//  - l - l    l - l - -    Length counter and sweep
-//  e e e e    e e e e -    Envelope and linear counter
+// stepFrameCounter advances the frame sequencer by one CPU cycle.
+//
+// 4-step mode: quarter, half, quarter, half + frame IRQ
+// 5-step mode: quarter, half, quarter, (nothing), half
 func (apu *APU) stepFrameCounter() {
-	switch apu.framePeriod {
-	case 4:
-		apu.frameValue = (apu.frameValue + 1) % 4
-		switch apu.frameValue {
-		case 0, 2:
-			apu.stepEnvelope()
-		case 1:
-			apu.stepEnvelope()
-			apu.stepSweep()
-			apu.stepLength()
-		case 3:
-			apu.stepEnvelope()
-			apu.stepSweep()
-			apu.stepLength()
-			apu.fireIRQ()
-		}
-	case 5:
-		apu.frameValue = (apu.frameValue + 1) % 5
-		switch apu.frameValue {
-		case 0, 2:
-			apu.stepEnvelope()
-		case 1, 3:
-			apu.stepEnvelope()
-			apu.stepSweep()
-			apu.stepLength()
+	if apu.resetDelay > 0 {
+		apu.resetDelay--
+		if apu.resetDelay == 0 {
+			apu.frameCycle = 0
+			if apu.framePeriod == 5 {
+				apu.quarterFrame()
+				apu.halfFrame()
+			}
 		}
 	}
+	apu.frameCycle++
+	switch apu.frameCycle {
+	case frameStep1, frameStep3:
+		apu.quarterFrame()
+	case frameStep2:
+		apu.quarterFrame()
+		apu.halfFrame()
+	}
+	if apu.framePeriod == 4 {
+		switch apu.frameCycle {
+		case frameStep4 - 1:
+			apu.setFrameIRQ()
+		case frameStep4:
+			apu.quarterFrame()
+			apu.halfFrame()
+			apu.setFrameIRQ()
+		case frameLength4:
+			apu.setFrameIRQ()
+			apu.frameCycle = 0
+		}
+	} else {
+		switch apu.frameCycle {
+		case frameStep5:
+			apu.quarterFrame()
+			apu.halfFrame()
+		case frameLength5:
+			apu.frameCycle = 0
+		}
+	}
+}
+
+func (apu *APU) quarterFrame() {
+	apu.stepEnvelope()
+}
+
+func (apu *APU) halfFrame() {
+	apu.stepSweep()
+	apu.stepLength()
 }
 
 func (apu *APU) stepTimer() {
@@ -172,8 +207,8 @@ func (apu *APU) stepTimer() {
 		apu.pulse1.stepTimer()
 		apu.pulse2.stepTimer()
 		apu.noise.stepTimer()
-		apu.dmc.stepTimer()
 	}
+	apu.dmc.stepTimer()
 	apu.triangle.stepTimer()
 }
 
@@ -196,10 +231,16 @@ func (apu *APU) stepLength() {
 	apu.noise.stepLength()
 }
 
-func (apu *APU) fireIRQ() {
-	if apu.frameIRQ {
-		apu.console.CPU.triggerIRQ()
+func (apu *APU) setFrameIRQ() {
+	if !apu.irqInhibit {
+		apu.frameIRQ = true
 	}
+}
+
+// irqLine reports whether the APU is asserting the CPU's IRQ line. Unlike
+// NMI, IRQ is level triggered: it stays asserted until acknowledged.
+func (apu *APU) irqLine() bool {
+	return apu.frameIRQ || apu.dmc.interrupt
 }
 
 func (apu *APU) readRegister(address uint16) byte {
@@ -278,6 +319,14 @@ func (apu *APU) readStatus() byte {
 	if apu.dmc.currentLength > 0 {
 		result |= 16
 	}
+	if apu.frameIRQ {
+		result |= 64
+	}
+	if apu.dmc.interrupt {
+		result |= 128
+	}
+	// reading acknowledges the frame interrupt
+	apu.frameIRQ = false
 	return result
 }
 
@@ -287,6 +336,7 @@ func (apu *APU) writeControl(value byte) {
 	apu.triangle.enabled = value&4 == 4
 	apu.noise.enabled = value&8 == 8
 	apu.dmc.enabled = value&16 == 16
+	apu.dmc.interrupt = false
 	if !apu.pulse1.enabled {
 		apu.pulse1.lengthValue = 0
 	}
@@ -310,14 +360,27 @@ func (apu *APU) writeControl(value byte) {
 
 func (apu *APU) writeFrameCounter(value byte) {
 	apu.framePeriod = 4 + (value>>7)&1
-	apu.frameIRQ = (value>>6)&1 == 0
-	// apu.frameValue = 0
-	if apu.framePeriod == 5 {
-		apu.stepEnvelope()
-		apu.stepSweep()
-		apu.stepLength()
+	apu.irqInhibit = (value>>6)&1 == 1
+	if apu.irqInhibit {
+		apu.frameIRQ = false
+	}
+	// the sequencer resets 3 or 4 CPU cycles later, depending on whether
+	// the write lands on an APU cycle boundary; in 5-step mode the reset
+	// also clocks a quarter and half frame
+	if apu.cycle%2 == 0 {
+		apu.resetDelay = frameResetDelayEven
+	} else {
+		apu.resetDelay = frameResetDelayOdd
 	}
 }
+
+// Delays before a $4017 write resets the frame sequencer. Hardware takes 3
+// or 4 CPU cycles; the values are one higher because stepFrameCounter also
+// counts the reset cycle itself. Tuned against apu_test 4-6.
+const (
+	frameResetDelayEven = 4
+	frameResetDelayOdd  = 5
+)
 
 // Pulse
 
@@ -418,7 +481,9 @@ func (p *Pulse) writeTimerLow(value byte) {
 }
 
 func (p *Pulse) writeTimerHigh(value byte) {
-	p.lengthValue = lengthTable[value>>3]
+	if p.enabled {
+		p.lengthValue = lengthTable[value>>3]
+	}
 	p.timerPeriod = (p.timerPeriod & 0x00FF) | (uint16(value&7) << 8)
 	p.envelopeStart = true
 	p.dutyValue = 0
@@ -558,7 +623,9 @@ func (t *Triangle) writeTimerLow(value byte) {
 }
 
 func (t *Triangle) writeTimerHigh(value byte) {
-	t.lengthValue = lengthTable[value>>3]
+	if t.enabled {
+		t.lengthValue = lengthTable[value>>3]
+	}
 	t.timerPeriod = (t.timerPeriod & 0x00FF) | (uint16(value&7) << 8)
 	t.timerValue = t.timerPeriod
 	t.counterReload = true
@@ -597,7 +664,7 @@ func (t *Triangle) output() byte {
 		return 0
 	}
 	if t.timerPeriod < 3 {
-		return 0;
+		return 0
 	}
 	if t.lengthValue == 0 {
 		return 0
@@ -678,7 +745,9 @@ func (n *Noise) writePeriod(value byte) {
 }
 
 func (n *Noise) writeLength(value byte) {
-	n.lengthValue = lengthTable[value>>3]
+	if n.enabled {
+		n.lengthValue = lengthTable[value>>3]
+	}
 	n.envelopeStart = true
 }
 
@@ -752,10 +821,11 @@ type DMC struct {
 	currentLength  uint16
 	shiftRegister  byte
 	bitCount       byte
-	tickPeriod     byte
-	tickValue      byte
+	tickPeriod     uint16
+	tickValue      uint16
 	loop           bool
-	irq            bool
+	irq            bool // IRQ enabled ($4010 bit 7)
+	interrupt      bool // interrupt flag ($4015 bit 7)
 }
 
 func (d *DMC) Save(encoder *gob.Encoder) error {
@@ -771,6 +841,7 @@ func (d *DMC) Save(encoder *gob.Encoder) error {
 	encoder.Encode(d.tickValue)
 	encoder.Encode(d.loop)
 	encoder.Encode(d.irq)
+	encoder.Encode(d.interrupt)
 	return nil
 }
 
@@ -787,11 +858,15 @@ func (d *DMC) Load(decoder *gob.Decoder) error {
 	decoder.Decode(&d.tickValue)
 	decoder.Decode(&d.loop)
 	decoder.Decode(&d.irq)
+	decoder.Decode(&d.interrupt)
 	return nil
 }
 
 func (d *DMC) writeControl(value byte) {
 	d.irq = value&0x80 == 0x80
+	if !d.irq {
+		d.interrupt = false
+	}
 	d.loop = value&0x40 == 0x40
 	d.tickPeriod = dmcTable[value&0x0F]
 }
@@ -821,7 +896,7 @@ func (d *DMC) stepTimer() {
 	}
 	d.stepReader()
 	if d.tickValue == 0 {
-		d.tickValue = d.tickPeriod
+		d.tickValue = d.tickPeriod - 1
 		d.stepShifter()
 	} else {
 		d.tickValue--
@@ -838,8 +913,12 @@ func (d *DMC) stepReader() {
 			d.currentAddress = 0x8000
 		}
 		d.currentLength--
-		if d.currentLength == 0 && d.loop {
-			d.restart()
+		if d.currentLength == 0 {
+			if d.loop {
+				d.restart()
+			} else if d.irq {
+				d.interrupt = true
+			}
 		}
 	}
 }
