@@ -6,7 +6,7 @@ import (
 
 	"github.com/fogleman/nes/nes"
 	"github.com/go-gl/gl/v2.1/gl"
-	"github.com/go-gl/glfw/v3.2/glfw"
+	"github.com/go-gl/glfw/v3.3/glfw"
 )
 
 const (
@@ -28,6 +28,10 @@ type MenuView struct {
 	times        [8]float64
 	typeBuffer   string
 	typeTime     float64
+
+	// set on entry: ignore buttons until all are released, so a key still
+	// held from the game (e.g. Enter) does not start a game on release
+	waitRelease bool
 }
 
 func NewMenuView(director *Director, paths []string) View {
@@ -44,6 +48,12 @@ func (view *MenuView) checkButtons() {
 	j1 := readJoystick(glfw.Joystick1, false)
 	j2 := readJoystick(glfw.Joystick2, false)
 	buttons := combineButtons(combineButtons(j1, j2), k1)
+	if view.waitRelease {
+		if buttons != ([8]bool{}) {
+			return
+		}
+		view.waitRelease = false
+	}
 	now := glfw.GetTime()
 	for i := range buttons {
 		if buttons[i] && !view.buttons[i] {
@@ -69,6 +79,10 @@ func (view *MenuView) onPress(index int) {
 		view.i--
 	case nes.ButtonRight:
 		view.i++
+		// moving right past the last game wraps to the start of the row
+		if view.i < view.nx && view.nx*(view.j+view.scroll)+view.i >= len(view.paths) {
+			view.i = 0
+		}
 	default:
 		return
 	}
@@ -117,6 +131,8 @@ func (view *MenuView) Enter() {
 	gl.ClearColor(0.333, 0.333, 0.333, 1)
 	view.director.SetTitle("Select Game")
 	view.director.window.SetCharCallback(view.onChar)
+	view.buttons = [8]bool{}
+	view.waitRelease = true
 }
 
 func (view *MenuView) Exit() {
@@ -184,6 +200,13 @@ func (view *MenuView) clampSelection() {
 		view.scroll++
 	}
 	view.clampScroll(true)
+	// on a partly filled last row, snap to its last game instead of an empty cell
+	if n := len(view.paths); n > 0 {
+		row := view.nx * (view.j + view.scroll)
+		if row+view.i >= n {
+			view.i = max(n-1-row, 0)
+		}
+	}
 }
 
 func (view *MenuView) clampScroll(wrap bool) {
@@ -192,7 +215,8 @@ func (view *MenuView) clampScroll(wrap bool) {
 	if n%view.nx > 0 {
 		rows++
 	}
-	maxScroll := rows - view.ny
+	// with fewer rows than fit on screen there is nothing to scroll
+	maxScroll := max(rows-view.ny, 0)
 	if view.scroll < 0 {
 		if wrap {
 			view.scroll = maxScroll
@@ -209,6 +233,16 @@ func (view *MenuView) clampScroll(wrap bool) {
 		} else {
 			view.scroll = maxScroll
 			view.j = view.ny - 1
+		}
+	}
+	// keep the selection on a row that has games
+	if rows > 0 && view.j+view.scroll >= rows {
+		if wrap && view.j+view.scroll == rows {
+			// moved down past the last row: wrap to the top
+			view.scroll = 0
+			view.j = 0
+		} else {
+			view.j = rows - 1 - view.scroll
 		}
 	}
 }

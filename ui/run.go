@@ -5,8 +5,7 @@ import (
 	"runtime"
 
 	"github.com/go-gl/gl/v2.1/gl"
-	"github.com/go-gl/glfw/v3.2/glfw"
-	"github.com/gordonklaus/portaudio"
+	"github.com/go-gl/glfw/v3.3/glfw"
 )
 
 const (
@@ -26,14 +25,14 @@ func init() {
 
 func Run(paths []string) {
 	// initialize audio
-	portaudio.Initialize()
-	defer portaudio.Terminate()
-
 	audio := NewAudio()
 	if err := audio.Start(); err != nil {
 		log.Fatalln(err)
 	}
 	defer audio.Stop()
+
+	settings := LoadSettings()
+	audio.SetVolume(settings.Volume)
 
 	// initialize glfw
 	if err := glfw.Init(); err != nil {
@@ -57,6 +56,6 @@ func Run(paths []string) {
 	gl.Enable(gl.TEXTURE_2D)
 
 	// run director
-	director := NewDirector(window, audio)
+	director := NewDirector(window, audio, settings)
 	director.Start(paths)
 }
