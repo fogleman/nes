@@ -39,6 +39,10 @@ private struct DisplaySettings: View {
                 Text("Crop overscan")
                 Text("Hides the top and bottom 8 rows, which a TV cut off.")
             }
+            Toggle(isOn: $settings.display.noSpriteLimit) {
+                Text("Reduce sprite flicker")
+                Text("Draws every sprite on a line. The NES draws only 8, so games flicker sprites when more share a line; a few games use the limit on purpose.")
+            }
         }
         .formStyle(.grouped)
     }
@@ -65,10 +69,16 @@ private struct SoundSettings: View {
 
 private struct ControlsSettings: View {
     @State private var player = 0
-    private let settings = AppSettings.shared
+    @Bindable private var settings = AppSettings.shared
 
     var body: some View {
         Form {
+            Section {
+                Toggle(isOn: $settings.display.runAhead) {
+                    Text("Run ahead")
+                    Text("Shows each frame one frame early, so games react to a button 17 ms sooner — sooner than on a NES. Uses about twice the processing.")
+                }
+            }
             Section {
                 Picker("Keyboard", selection: $player) {
                     Text("Player 1").tag(0)

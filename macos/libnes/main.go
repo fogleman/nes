@@ -10,6 +10,7 @@
 package main
 
 /*
+#include <stdbool.h>
 #include <stdint.h>
 */
 import "C"
@@ -32,9 +33,10 @@ const (
 )
 
 type session struct {
-	console *nes.Console
-	hash    string
-	audio   chan float32
+	console  *nes.Console
+	hash     string
+	audio    chan float32
+	runAhead int // frames shown ahead of the game
 }
 
 func main() {}
@@ -93,11 +95,33 @@ func nes_reset(h C.uintptr_t) {
 	get(h).console.Reset()
 }
 
-// nes_step_frame runs the console until the PPU finishes a frame.
+// nes_step_frame runs the console until the PPU finishes a frame. With
+// run-ahead, the frame it leaves to copy is the one that many frames on.
 //
 //export nes_step_frame
 func nes_step_frame(h C.uintptr_t) {
-	get(h).console.StepFrame()
+	s := get(h)
+	s.console.StepFrame()
+	if s.runAhead > 0 {
+		s.console.RunAhead(s.runAhead)
+	}
+}
+
+// nes_set_run_ahead sets how many frames ahead of the game to show (0:
+// none). Each one costs about another frame of emulation.
+//
+//export nes_set_run_ahead
+func nes_set_run_ahead(h C.uintptr_t, frames C.int) {
+	get(h).runAhead = max(int(frames), 0)
+}
+
+// nes_set_sprite_limit sets whether at most 8 sprites are drawn on a
+// scanline, as on the hardware (games flicker sprites to work around
+// it), or all of them.
+//
+//export nes_set_sprite_limit
+func nes_set_sprite_limit(h C.uintptr_t, on C.bool) {
+	get(h).console.PPU.NoSpriteLimit = !bool(on)
 }
 
 // nes_frame_count returns how many frames the PPU has produced.

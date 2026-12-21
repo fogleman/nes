@@ -132,13 +132,19 @@ final class EmulationLoop: NSObject, CAMetalDisplayLinkDelegate, @unchecked Send
         console?.close()
         console = next
         next?.setSampleRate(audioRate)
+        next?.setRunAhead(renderer.options.runAhead ? 1 : 0)
+        next?.setSpriteLimit(!renderer.options.noSpriteLimit)
         paused = false
         audioRing?.removeAll()
     }
 
     func onSetPaused(_ paused: Bool) { self.paused = paused }
 
-    func onSetDisplay(_ options: DisplayOptions) { renderer.options = options }
+    func onSetDisplay(_ options: DisplayOptions) {
+        renderer.options = options
+        console?.setRunAhead(options.runAhead ? 1 : 0)
+        console?.setSpriteLimit(!options.noSpriteLimit)
+    }
 
     func onSetAudio(ring: SampleRing, sampleRate: Double) {
         audioRing = ring

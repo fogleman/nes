@@ -15,6 +15,12 @@ type Mapper interface {
 	Load(decoder *gob.Decoder) error
 }
 
+// chrPeeker is implemented by mappers whose pattern reads have side
+// effects: peekCHR reads $0000-$1FFF without them.
+type chrPeeker interface {
+	peekCHR(address uint16) byte
+}
+
 // cpuCycleMapper is implemented by mappers that count CPU cycles (for
 // cycle-based IRQs); cpuCycle runs at the end of every CPU cycle.
 type cpuCycleMapper interface {

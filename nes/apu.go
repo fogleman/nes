@@ -59,6 +59,7 @@ type APU struct {
 	console     *Console
 	channel     chan float32
 	sampleRate  float64 // CPU cycles per audio sample (0: no audio)
+	muted       bool    // no samples are produced (while running ahead)
 	sampleClock float64 // CPU cycles since the last sample
 	pulse1      Pulse
 	pulse2      Pulse
@@ -120,7 +121,7 @@ func (apu *APU) Step() {
 	apu.cycle++
 	apu.stepTimer()
 	apu.stepFrameCounter()
-	if apu.sampleRate > 0 {
+	if apu.sampleRate > 0 && !apu.muted {
 		apu.sampleClock++
 		if apu.sampleClock >= apu.sampleRate {
 			apu.sampleClock -= apu.sampleRate

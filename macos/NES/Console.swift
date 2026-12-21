@@ -55,6 +55,12 @@ final class Console: @unchecked Sendable {
 
     func stepFrame() { nes_step_frame(handle) }
 
+    /// Shows the picture this many frames ahead of the game (0: none).
+    func setRunAhead(_ frames: Int) { nes_set_run_ahead(handle, Int32(frames)) }
+
+    /// Whether at most 8 sprites are drawn on a scanline, as on the NES.
+    func setSpriteLimit(_ on: Bool) { nes_set_sprite_limit(handle, on) }
+
     var frameCount: UInt64 { nes_frame_count(handle) }
 
     /// Copies the last finished frame, 256x240 RGBA, to `pixels`.

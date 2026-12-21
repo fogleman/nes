@@ -73,6 +73,9 @@ func (m *Mapper5) Save(encoder *gob.Encoder) error {
 }
 
 func (m *Mapper5) Load(decoder *gob.Decoder) error {
+	// gob leaves out zero fields: decoding over the current state would
+	// keep the current value of every field that was zero when saved
+	m.s = mmc5State{}
 	return decoder.Decode(&m.s)
 }
 
@@ -385,6 +388,10 @@ func (m *Mapper5) chrOffset(address uint16, setB bool) int {
 		}
 	}
 	return bank*size%len(m.CHR) + int(address)&(size-1)
+}
+
+func (m *Mapper5) peekCHR(address uint16) byte {
+	return m.readCHR(address)
 }
 
 func (m *Mapper5) readCHR(address uint16) byte {

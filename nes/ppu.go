@@ -66,6 +66,17 @@ type PPU struct {
 	spriteRows       [8]int // row of each found sprite, for the fetches
 	spriteLow        byte   // low pattern byte of the sprite being fetched
 
+	// NoSpriteLimit draws every sprite on a scanline, not just the first
+	// 8 the hardware can: games then stop flickering when many sprites
+	// share a line. Sprites past the 8th go in the extra slots, which
+	// are filled without touching the bus (mappers see the same fetches)
+	// and aren't part of save states. Sprite overflow is unaffected.
+	NoSpriteLimit   bool
+	extraCount      int
+	extraPatterns   [56]uint32
+	extraPositions  [56]byte
+	extraPriorities [56]byte
+
 	// busHook, if set, sees every address the PPU puts on its address
 	// bus (for mappers that watch it, like the MMC3's A12 counter)
 	busHook func(address uint16)
@@ -613,7 +624,27 @@ func (ppu *PPU) spritePixel() (byte, byte) {
 		}
 		return byte(i), color
 	}
+	for i := 0; i < ppu.extraCount; i++ {
+		offset := (ppu.Cycle - 1) - int(ppu.extraPositions[i])
+		if offset < 0 || offset > 7 {
+			continue
+		}
+		color := byte((ppu.extraPatterns[i] >> byte((7-offset)*4)) & 0x0F)
+		if color%4 == 0 {
+			continue
+		}
+		return byte(8 + i), color
+	}
 	return 0, 0
+}
+
+// spritePriority returns the priority bit (0: in front of the background)
+// of the sprite spritePixel returned as i.
+func (ppu *PPU) spritePriority(i byte) byte {
+	if i >= 8 {
+		return ppu.extraPriorities[i-8]
+	}
+	return ppu.spritePriorities[i]
 }
 
 // renderBackdrop outputs the pixel of a dot on which rendering is
@@ -648,10 +679,10 @@ func (ppu *PPU) renderPixel() {
 	} else if b && !s {
 		color = background
 	} else {
-		if ppu.spriteIndexes[i] == 0 && x < 255 {
+		if i < 8 && ppu.spriteIndexes[i] == 0 && x < 255 {
 			ppu.flagSpriteZeroHit = 1
 		}
-		if ppu.spritePriorities[i] == 0 {
+		if ppu.spritePriority(i) == 0 {
 			color = sprite | 0x10
 		} else {
 			color = background
@@ -734,6 +765,15 @@ func spritePattern(attributes, lowTileByte, highTileByte byte) uint32 {
 	return data
 }
 
+// peekCHR reads pattern memory without the effects a fetch can have on
+// the mapper (MMC2 latches, MMC5 fetch tracking, A12 watchers).
+func (ppu *PPU) peekCHR(address uint16) byte {
+	if p, ok := ppu.console.Mapper.(chrPeeker); ok {
+		return p.peekCHR(address)
+	}
+	return ppu.console.Mapper.Read(address)
+}
+
 func (ppu *PPU) evaluateSprites() {
 	var h int
 	if ppu.flagSpriteSize == 0 {
@@ -742,6 +782,7 @@ func (ppu *PPU) evaluateSprites() {
 		h = 16
 	}
 	count := 0
+	ppu.extraCount = 0
 	for i := 0; i < 64; i++ {
 		y := ppu.oamData[i*4+0]
 		a := ppu.oamData[i*4+2]
@@ -755,6 +796,13 @@ func (ppu *PPU) evaluateSprites() {
 			ppu.spritePositions[count] = x
 			ppu.spritePriorities[count] = (a >> 5) & 1
 			ppu.spriteIndexes[count] = byte(i)
+		} else if ppu.NoSpriteLimit {
+			j := ppu.extraCount
+			ppu.extraPositions[j] = x
+			ppu.extraPriorities[j] = (a >> 5) & 1
+			address := ppu.spriteAddress(ppu.oamData[i*4+1], a, row)
+			ppu.extraPatterns[j] = spritePattern(a, ppu.peekCHR(address), ppu.peekCHR(address+8))
+			ppu.extraCount++
 		}
 		count++
 	}
@@ -909,6 +957,7 @@ func (ppu *PPU) Step() {
 				ppu.evaluateSprites()
 			} else {
 				ppu.spriteCount = 0
+				ppu.extraCount = 0
 			}
 		}
 		if renderLine && ppu.Cycle >= 257 && ppu.Cycle <= 320 {

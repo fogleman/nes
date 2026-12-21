@@ -15,12 +15,17 @@ enum ScreenEffect: Int, CaseIterable, Sendable {
     var name: String { ["None", "Scanlines", "CRT", "LCD"][rawValue] }
 }
 
-/// The settings the renderer needs, handed to each emulation thread.
+/// The settings each emulation thread needs: how to draw the picture,
+/// and how to run the console.
 struct DisplayOptions: Sendable, Equatable {
     var upscaler = Upscaler.sharp
     var effect = ScreenEffect.none
     var colorize = false
     var cropOverscan = true
+    /// Draw every sprite on a line, not only 8 as the NES can.
+    var noSpriteLimit = false
+    /// Show the picture a frame ahead, hiding the game's reaction delay.
+    var runAhead = false
 }
 
 /// What a key can do: a controller button, or turbo A/B.
@@ -130,6 +135,8 @@ final class AppSettings {
         display.effect = ScreenEffect(rawValue: d.integer(forKey: "effect")) ?? .none
         display.colorize = d.bool(forKey: "colorize")
         display.cropOverscan = d.object(forKey: "cropOverscan") as? Bool ?? true
+        display.noSpriteLimit = d.bool(forKey: "noSpriteLimit")
+        display.runAhead = d.bool(forKey: "runAhead")
         self.display = display
         volume = min(max(d.object(forKey: "volume") as? Double ?? 1, 0), 1)
         if let data = d.data(forKey: "keys"),
@@ -153,6 +160,8 @@ final class AppSettings {
         defaults.set(display.effect.rawValue, forKey: "effect")
         defaults.set(display.colorize, forKey: "colorize")
         defaults.set(display.cropOverscan, forKey: "cropOverscan")
+        defaults.set(display.noSpriteLimit, forKey: "noSpriteLimit")
+        defaults.set(display.runAhead, forKey: "runAhead")
         defaults.set(volume, forKey: "volume")
         if let data = try? JSONEncoder().encode(bindings) {
             defaults.set(data, forKey: "keys")

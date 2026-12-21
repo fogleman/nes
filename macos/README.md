@@ -17,6 +17,10 @@ The Xcode build runs `build-libnes.sh`, which compiles the Go core into
 
 ## Use
 
+Settings › Controls › **Run ahead** shows each frame one frame early, so
+games react to buttons 17 ms sooner. Settings › Display › **Reduce sprite
+flicker** draws every sprite on a line instead of the NES's 8.
+
 The Library (⌘L, shown at launch) has every ROM in a folder you choose,
 subfolders included, with a thumbnail of each; double-click one to play.
 Until you choose a folder, it is the folder of the last ROM you opened.

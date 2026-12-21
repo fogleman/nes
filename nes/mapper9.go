@@ -51,6 +51,10 @@ func (m *Mapper9) updateCHR() {
 	}
 }
 
+func (m *Mapper9) peekCHR(address uint16) byte {
+	return m.board.Read(address)
+}
+
 func (m *Mapper9) Read(address uint16) byte {
 	value := m.board.Read(address)
 	if address >= 0x2000 {
