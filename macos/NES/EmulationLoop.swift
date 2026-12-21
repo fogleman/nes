@@ -14,6 +14,9 @@ final class EmulationLoop: NSObject, CAMetalDisplayLinkDelegate, @unchecked Send
     /// Buttons held, as set by the main thread: bits 0-7 player 1, 8-15
     /// player 2 (Console.Buttons), 16-17 player 1 turbo A/B, 18-19 player 2.
     let input = Atomic<UInt32>(0)
+    /// Buttons held on game controllers, in the same layout; combined
+    /// with the keyboard's.
+    let padInput = Atomic<UInt32>(0)
     /// Set by shutdown; the thread is gone, and requests are ignored.
     private let isShutDown = Atomic<Bool>(false)
 
@@ -185,7 +188,7 @@ final class EmulationLoop: NSObject, CAMetalDisplayLinkDelegate, @unchecked Send
     }
 
     private func setButtons(_ console: Console) {
-        let bits = input.load(ordering: .relaxed)
+        let bits = input.load(ordering: .relaxed) | padInput.load(ordering: .relaxed)
         let turboOn = console.frameCount % 6 < 3
         for player in 0..<2 {
             var buttons = Console.Buttons(rawValue: UInt8(truncatingIfNeeded: bits >> (8 * player)))

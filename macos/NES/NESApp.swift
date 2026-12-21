@@ -58,9 +58,13 @@ private struct ConsoleCommands: View {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let windows = WindowManager()
+    private var gamepads: GamepadManager?
     private var openedFiles = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let gamepads = GamepadManager(windows: windows)
+        windows.onActiveSessionChange = { [weak gamepads] in gamepads?.activeSessionChanged() }
+        self.gamepads = gamepads
         // `NES path/to/game.nes ...` from the command line
         let args = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-") }
         for path in args {

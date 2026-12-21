@@ -12,6 +12,8 @@ final class WindowManager {
     private(set) var activeSession: Session?
 
     @ObservationIgnored private var controllers: [GameWindowController] = []
+    /// Called when the active window changes.
+    @ObservationIgnored var onActiveSessionChange: (() -> Void)?
 
     static let romType = UTType(filenameExtension: "nes") ?? .data
 
@@ -65,6 +67,7 @@ final class WindowManager {
         for other in controllers {
             other.session.isAudible = other === controller
         }
+        onActiveSessionChange?()
     }
 
     fileprivate func windowClosed(_ controller: GameWindowController) {
@@ -72,6 +75,7 @@ final class WindowManager {
         controllers.removeAll { $0 === controller }
         if activeSession === controller.session {
             activeSession = nil
+            onActiveSessionChange?()
         }
     }
 }

@@ -31,4 +31,14 @@ A/B, A/S for turbo, Return for Start, right Shift for Select; player 2 on
 I/J/K/L, H/G, U/Y, P, O. 0-9 load a save state, Shift+0-9 save one. The
 Console menu has Pause (⌘P), Reset (⌘R) and the save state slots.
 
-`NES_TIMING=1` makes the app print frame timing for each game once a second.
+Game controllers play the active window's game: the first connected one is
+player 1, the second player 2, alongside the keyboard. Buttons are mapped by
+position, like on a NES pad: the right face button is A, the bottom one B, the
+top and left ones turbo A and B; + / Menu is Start and − / Back / Share is
+Select. Holding both shoulder buttons pauses. A single Joy-Con held sideways
+works too: its stick is the D-pad and SL/SR are the shoulders. It has no
+Select button that reaches the app: Home stays with macOS. Remapping in
+System Settings › Game Controllers applies.
+
+`NES_TIMING=1` makes the app print frame timing for each game once a second;
+`NES_PADS=1` logs controllers and button changes.
