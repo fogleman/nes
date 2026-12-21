@@ -93,6 +93,12 @@ final class AudioMixer {
         sampleRate = hardwareRate > 0 ? hardwareRate : 48000
     }
 
+    /// Output volume for every game, 0 to 1.
+    var volume: Float {
+        get { engine.mainMixerNode.outputVolume }
+        set { engine.mainMixerNode.outputVolume = newValue }
+    }
+
     /// Adds a channel to the mix, starting the engine if needed.
     func makeChannel() -> AudioChannel? {
         guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1) else {

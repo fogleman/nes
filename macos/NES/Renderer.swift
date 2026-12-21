@@ -12,8 +12,17 @@ final class Renderer: @unchecked Sendable {
     private let texture: MTLTexture
     let pixels: UnsafeMutablePointer<UInt8>
 
-    /// Hide the top and bottom 8 rows, as a TV's overscan did.
-    var cropOverscan = true
+    /// Upscaling, effect, colorize and overscan; set on the emulation thread.
+    var options = DisplayOptions()
+
+    /// Matches FrameUniforms in Shaders.metal.
+    private struct Uniforms {
+        var top: Float
+        var bottom: Float
+        var effect: Int32
+        var smoothing: Int32
+        var colorize: Int32
+    }
 
     static let pixelFormat = MTLPixelFormat.bgra8Unorm
 
@@ -59,14 +68,19 @@ final class Renderer: @unchecked Sendable {
         guard let commands = queue.makeCommandBuffer(),
               let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return }
         if showFrame {
-            let first = cropOverscan ? 8 : 0
+            // hide the top and bottom 8 rows, as a TV's overscan did
+            let first = options.cropOverscan ? 8 : 0
             let rows = Console.height - 2 * first
             let size = CGSize(width: drawable.texture.width, height: drawable.texture.height)
             encoder.setRenderPipelineState(pipeline)
             encoder.setViewport(fittedViewport(size: size, rows: rows))
-            var range = SIMD2<Float>(Float(first) / Float(Console.height),
-                                     Float(first + rows) / Float(Console.height))
-            encoder.setVertexBytes(&range, length: MemoryLayout<SIMD2<Float>>.size, index: 0)
+            var uniforms = Uniforms(
+                top: Float(first) / Float(Console.height),
+                bottom: Float(first + rows) / Float(Console.height),
+                effect: Int32(options.effect.rawValue),
+                smoothing: Int32(options.upscaler.rawValue),
+                colorize: options.colorize ? 1 : 0)
+            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
             encoder.setFragmentTexture(texture, index: 0)
             encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         }

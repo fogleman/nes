@@ -26,9 +26,15 @@ that is already open brings its window to the front.
 A game resumes where it was left; its state is saved when you close its
 window or quit. Saves are kept in `~/.nes`, shared with the GLFW version.
 
-Keys are the GLFW version's defaults (see the main README): arrows, Z/X for
+Keys default to the GLFW version's (see the main README): arrows, Z/X for
 A/B, A/S for turbo, Return for Start, right Shift for Select; player 2 on
-I/J/K/L, H/G, U/Y, P, O. 0-9 load a save state, Shift+0-9 save one. The
+I/J/K/L, H/G, U/Y, P, O. 0-9 load a save state, Shift+0-9 save one.
+
+Settings (⌘,) has the GLFW version's display options (sharp or smooth
+upscaling, scanline, CRT and LCD effects, colorize, overscan crop), the
+volume, and both players' keys: click a key and press the new one; a key
+already in use swaps with it. Settings are kept in the app's defaults, not
+in `~/.nes/settings.json`. The
 Console menu has Pause (⌘P), Reset (⌘R) and the save state slots.
 
 Game controllers play the active window's game: the first connected one is

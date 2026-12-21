@@ -23,6 +23,16 @@ final class Session {
     @ObservationIgnored private var audio: AudioChannel?
     @ObservationIgnored private var statusTask: Task<Void, Never>?
 
+    init() {
+        let display = AppSettings.shared.display
+        loop?.perform { $0.onSetDisplay(display) }
+    }
+
+    /// Applies changed display settings to this window.
+    func apply(_ display: DisplayOptions) {
+        loop?.perform { $0.onSetDisplay(display) }
+    }
+
     var isPlaying: Bool { gameURL != nil }
 
     var title: String {

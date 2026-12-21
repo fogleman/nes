@@ -134,6 +134,8 @@ final class EmulationLoop: NSObject, CAMetalDisplayLinkDelegate, @unchecked Send
 
     func onSetPaused(_ paused: Bool) { self.paused = paused }
 
+    func onSetDisplay(_ options: DisplayOptions) { renderer.options = options }
+
     func onSetAudio(ring: SampleRing, sampleRate: Double) {
         audioRing = ring
         audioRate = sampleRate

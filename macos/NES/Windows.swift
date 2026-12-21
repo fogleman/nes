@@ -49,6 +49,13 @@ final class WindowManager {
         (controllers.last ?? makeWindow()).showWindow(nil)
     }
 
+    /// Applies changed display settings to every window.
+    func apply(_ display: DisplayOptions) {
+        for controller in controllers {
+            controller.session.apply(display)
+        }
+    }
+
     /// Saves every game; for quitting.
     func closeAll() {
         for controller in controllers {

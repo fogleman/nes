@@ -8,9 +8,10 @@ struct NESApp: App {
     var body: some Scene {
         // Game windows are made by WindowManager, so they exist however the
         // app is launched (SwiftUI skips its own window when launched to
-        // open a file). This scene only carries the menu commands.
+        // open a file). This scene is the Settings window and carries the
+        // menu commands.
         Settings {
-            EmptyView()
+            SettingsView()
         }
         .commands {
             CommandGroup(replacing: .newItem) {
@@ -65,6 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let gamepads = GamepadManager(windows: windows)
         windows.onActiveSessionChange = { [weak gamepads] in gamepads?.activeSessionChanged() }
         self.gamepads = gamepads
+        applySettings()
         // `NES path/to/game.nes ...` from the command line
         let args = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-") }
         for path in args {
@@ -88,6 +90,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             windows.showAnyWindow()
         }
         return true
+    }
+
+    /// Applies display and volume settings now and whenever they change.
+    private func applySettings() {
+        let settings = AppSettings.shared
+        withObservationTracking {
+            windows.apply(settings.display)
+            AudioMixer.shared.volume = Float(settings.volume)
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.applySettings() }
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
