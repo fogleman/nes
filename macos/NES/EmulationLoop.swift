@@ -14,9 +14,12 @@ final class EmulationLoop: NSObject, CAMetalDisplayLinkDelegate, @unchecked Send
     /// Buttons held, as set by the main thread: bits 0-7 player 1, 8-15
     /// player 2 (Console.Buttons), 16-17 player 1 turbo A/B, 18-19 player 2.
     let input = Atomic<UInt32>(0)
+    /// Set by shutdown; the thread is gone, and requests are ignored.
+    private let isShutDown = Atomic<Bool>(false)
 
     private var runLoop: CFRunLoop!
     private let thread: Thread
+    private let state = ThreadState()
     private let renderer: Renderer
 
     // emulation thread state
@@ -34,13 +37,13 @@ final class EmulationLoop: NSObject, CAMetalDisplayLinkDelegate, @unchecked Send
         guard let renderer else { return nil }
         self.renderer = renderer
         let started = DispatchSemaphore(value: 0)
-        let box = RunLoopBox()
+        let state = self.state
         thread = Thread {
-            box.runLoop = CFRunLoopGetCurrent()
+            state.runLoop = CFRunLoopGetCurrent()
             started.signal()
             // a port keeps the run loop running while there is nothing else
             RunLoop.current.add(Port(), forMode: .default)
-            while true {
+            while !state.stopped {
                 RunLoop.current.run(mode: .default, before: .distantFuture)
             }
         }
@@ -48,24 +51,51 @@ final class EmulationLoop: NSObject, CAMetalDisplayLinkDelegate, @unchecked Send
         thread.qualityOfService = .userInteractive
         thread.start()
         started.wait()
-        runLoop = box.runLoop
+        runLoop = state.runLoop
         super.init()
     }
 
-    private final class RunLoopBox: @unchecked Sendable {
+    deinit {
+        audioScratch.deallocate()
+    }
+
+    /// Set up by, then only used on, the emulation thread.
+    private final class ThreadState: @unchecked Sendable {
         var runLoop: CFRunLoop?
+        var stopped = false
+    }
+
+    /// Saves and closes the game and ends the thread; the loop can't be
+    /// used afterwards. Waits until done; calling it again does nothing.
+    func shutdown() {
+        let done = DispatchSemaphore(value: 0)
+        guard !isShutDown.exchange(true, ordering: .acquiringAndReleasing) else { return }
+        CFRunLoopPerformBlock(runLoop, CFRunLoopMode.defaultMode.rawValue) { [self] in
+            let loop = self
+            loop.link?.invalidate()
+            loop.link = nil
+            loop.onReplaceConsole(nil)
+            loop.state.stopped = true
+            CFRunLoopStop(CFRunLoopGetCurrent())
+            done.signal()
+        }
+        CFRunLoopWakeUp(runLoop)
+        done.wait()
     }
 
     // MARK: Commands from the main thread
 
-    /// Runs `work` on the emulation thread, between frames.
+    /// Runs `work` on the emulation thread, between frames; ignored once
+    /// the loop is shut down.
     func perform(_ work: @escaping @Sendable (EmulationLoop) -> Void) {
+        guard !isShutDown.load(ordering: .acquiring) else { return }
         CFRunLoopPerformBlock(runLoop, CFRunLoopMode.defaultMode.rawValue) { [self] in work(self) }
         CFRunLoopWakeUp(runLoop)
     }
 
     /// Runs `work` on the emulation thread and waits for it.
     func performAndWait(_ work: @escaping @Sendable (EmulationLoop) -> Void) {
+        guard !isShutDown.load(ordering: .acquiring) else { return }
         let done = DispatchSemaphore(value: 0)
         perform { loop in
             work(loop)
@@ -139,17 +169,17 @@ final class EmulationLoop: NSObject, CAMetalDisplayLinkDelegate, @unchecked Send
                     // A burst after a stall (e.g. while a game loads) would
                     // delay sound for many seconds at the gentle rate
                     // correction; skip it instead.
-                    if Double(ring.count) > 3 * AudioOutput.target {
-                        ring.dropOldest(keeping: Int(AudioOutput.target))
+                    if Double(ring.count) > 3 * AudioMixer.target {
+                        ring.dropOldest(keeping: Int(AudioMixer.target))
                     }
-                    console.adjustSampleRate(AudioOutput.correctedRate(
+                    console.adjustSampleRate(AudioMixer.correctedRate(
                         sampleRate: audioRate, speed: speed, queued: ring.count))
                 }
             }
         }
         t1 = CACurrentMediaTime()
         renderer.draw(to: update.drawable, showFrame: console != nil)
-        stats.record(start: t0, stepped: stepped, step: t1 - t0,
+        stats.record(game: console?.url.deletingPathExtension().lastPathComponent ?? "-", start: t0, stepped: stepped, step: t1 - t0,
                      draw: CACurrentMediaTime() - t1, refresh: rate,
                      queued: audioRing?.count ?? 0)
     }
@@ -174,7 +204,7 @@ private struct TickStats {
     var ticks = 0, frames = 0, perTick = [0, 0, 0]
     var step = 0.0, draw = 0.0, maxStep = 0.0
 
-    mutating func record(start: Double, stepped: Int, step: Double, draw: Double,
+    mutating func record(game: String, start: Double, stepped: Int, step: Double, draw: Double,
                          refresh: Double, queued: Int) {
         guard Self.enabled else { return }
         if last > 0 { maxGap = max(maxGap, start - last) }
@@ -188,7 +218,7 @@ private struct TickStats {
         maxStep = max(maxStep, step)
         guard start - since >= 1 else { return }
         let ms = { (v: Double) in String(format: "%.2f", v * 1000) }
-        let line = "ticks/s \(ticks) frames/s \(frames) by-frames 0:\(perTick[0]) 1:\(perTick[1]) 2+:\(perTick[2])"
+        let line = "[\(game)] ticks/s \(ticks) frames/s \(frames) by-frames 0:\(perTick[0]) 1:\(perTick[1]) 2+:\(perTick[2])"
             + " maxgap \(ms(maxGap))ms step \(ms(self.step / Double(ticks)))ms maxstep \(ms(maxStep))ms"
             + " draw \(ms(self.draw / Double(ticks)))ms refresh \(String(format: "%.2f", refresh)) queued \(queued)\n"
         FileHandle.standardError.write(line.data(using: .utf8)!)

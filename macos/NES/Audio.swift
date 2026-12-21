@@ -59,31 +59,65 @@ final class SampleRing: @unchecked Sendable {
     }
 }
 
-/// Plays the console's mono output through the default output device.
+/// One game's sound: its sample queue and its input to the mixer.
 @MainActor
-final class AudioOutput {
-    let ring = SampleRing(capacity: 16384)
-    private let engine = AVAudioEngine()
-    private var source: AVAudioSourceNode?
-    private(set) var sampleRate = 48000.0
+final class AudioChannel {
+    let ring: SampleRing
+    let sampleRate: Double
+    fileprivate let node: AVAudioSourceNode
 
-    func start() {
-        guard source == nil else { return }
+    fileprivate init(node: AVAudioSourceNode, ring: SampleRing, sampleRate: Double) {
+        self.node = node
+        self.ring = ring
+        self.sampleRate = sampleRate
+    }
+
+    /// Whether this game is heard; silent channels keep draining their queue.
+    var isAudible: Bool {
+        get { node.volume > 0 }
+        set { node.volume = newValue ? 1 : 0 }
+    }
+}
+
+/// Mixes the games' mono output to the default output device. One engine
+/// serves every window; each game plays through its own AudioChannel.
+@MainActor
+final class AudioMixer {
+    static let shared = AudioMixer()
+
+    private let engine = AVAudioEngine()
+    private let sampleRate: Double
+
+    private init() {
         let hardwareRate = engine.outputNode.outputFormat(forBus: 0).sampleRate
-        if hardwareRate > 0 {
-            sampleRate = hardwareRate
-        }
+        sampleRate = hardwareRate > 0 ? hardwareRate : 48000
+    }
+
+    /// Adds a channel to the mix, starting the engine if needed.
+    func makeChannel() -> AudioChannel? {
         guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1) else {
-            return
+            return nil
         }
+        let ring = SampleRing(capacity: 16384)
         let node = Self.makeSource(format: format, ring: ring)
         engine.attach(node)
         engine.connect(node, to: engine.mainMixerNode, format: format)
-        source = node
-        do {
-            try engine.start()
-        } catch {
-            NSLog("audio: \(error)")
+        if !engine.isRunning {
+            do {
+                try engine.start()
+            } catch {
+                NSLog("audio: \(error)")
+            }
+        }
+        return AudioChannel(node: node, ring: ring, sampleRate: sampleRate)
+    }
+
+    /// Removes a channel from the mix; stops the engine when none are left.
+    func remove(_ channel: AudioChannel) {
+        engine.disconnectNodeOutput(channel.node)
+        engine.detach(channel.node)
+        if engine.attachedNodes.allSatisfy({ !($0 is AVAudioSourceNode) }) {
+            engine.stop()
         }
     }
 
@@ -102,17 +136,7 @@ final class AudioOutput {
         }
     }
 
-    func stop() {
-        engine.stop()
-        ring.removeAll()
-    }
-
-    var volume: Float {
-        get { engine.mainMixerNode.outputVolume }
-        set { engine.mainMixerNode.outputVolume = newValue }
-    }
-
-    /// How many samples the queue should hold, about 21 ms at 48 kHz:
+    /// How many samples a queue should hold, about 21 ms at 48 kHz:
     /// enough to ride out a late frame, little enough to stay in sync.
     nonisolated static let target = 1024.0
     /// Bound on the rate correction; 0.5% is not heard as a pitch change.

@@ -1,10 +1,9 @@
 import AppKit
 import Observation
-import UniformTypeIdentifiers
 
-/// The app's state: the game being played, if any, and the audio output.
-/// The game itself runs on the EmulationLoop's thread; this sends it
-/// commands.
+/// One window's game: the game being played there, if any, its emulation
+/// thread and its sound. The game itself runs on the EmulationLoop's
+/// thread; this sends it commands.
 @MainActor
 @Observable
 final class Session {
@@ -21,10 +20,8 @@ final class Session {
     var errorMessage: String?
 
     @ObservationIgnored let loop = EmulationLoop(renderer: Renderer())
-    @ObservationIgnored private let audio = AudioOutput()
+    @ObservationIgnored private var audio: AudioChannel?
     @ObservationIgnored private var statusTask: Task<Void, Never>?
-
-    static let romType = UTType(filenameExtension: "nes") ?? .data
 
     var isPlaying: Bool { gameURL != nil }
 
@@ -32,7 +29,12 @@ final class Session {
         gameURL?.deletingPathExtension().lastPathComponent ?? "NES"
     }
 
-    /// Opens a ROM, saving and closing the current game first.
+    /// Whether this game is heard: only the active window's is.
+    var isAudible = false {
+        didSet { audio?.isAudible = isAudible }
+    }
+
+    /// Plays a ROM here, saving and closing the current game first.
     func open(_ url: URL) {
         guard let loop else {
             errorMessage = "Metal isn't available on this Mac."
@@ -40,9 +42,10 @@ final class Session {
         }
         do {
             let next = try Console(url: url)
-            if !isPlaying {
-                audio.start()
-                let ring = audio.ring, rate = audio.sampleRate
+            if audio == nil, let channel = AudioMixer.shared.makeChannel() {
+                channel.isAudible = isAudible
+                audio = channel
+                let ring = channel.ring, rate = channel.sampleRate
                 loop.perform { $0.onSetAudio(ring: ring, sampleRate: rate) }
             }
             loop.perform { $0.onReplaceConsole(next) }
@@ -54,22 +57,23 @@ final class Session {
         }
     }
 
-    func showOpenPanel() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [Self.romType]
-        panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK, let url = panel.url {
-            open(url)
-        }
-    }
-
     /// Saves the game's state, to resume it next time, and closes it.
     /// Waits for the save, so it is safe to call when quitting.
     func close() {
         guard isPlaying else { return }
         loop?.performAndWait { $0.onReplaceConsole(nil) }
         gameURL = nil
-        audio.stop()
+    }
+
+    /// Closes the game and releases the thread and sound; for a window
+    /// that is going away.
+    func shutdown() {
+        loop?.shutdown()
+        gameURL = nil
+        if let audio {
+            AudioMixer.shared.remove(audio)
+            self.audio = nil
+        }
     }
 
     func reset() {

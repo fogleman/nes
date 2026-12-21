@@ -1,0 +1,194 @@
+import AppKit
+import Observation
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// The game windows: one per game, each with its own Session.
+@MainActor
+@Observable
+final class WindowManager {
+    /// The session of the window most recently made active; the Console
+    /// menu acts on it, and only its game is heard.
+    private(set) var activeSession: Session?
+
+    @ObservationIgnored private var controllers: [GameWindowController] = []
+
+    static let romType = UTType(filenameExtension: "nes") ?? .data
+
+    /// Opens a game: brings its window to the front if it is already open
+    /// (two windows of one game would overwrite each other's saves), else
+    /// plays it in `session`'s window, an empty window, or a new one.
+    func open(_ url: URL, in session: Session? = nil) {
+        let url = url.standardizedFileURL
+        if let existing = controllers.first(where: { $0.session.gameURL?.standardizedFileURL == url }) {
+            existing.showWindow(nil)
+            return
+        }
+        let controller = controllers.first(where: { $0.session === session })
+            ?? controllers.first(where: { !$0.session.isPlaying })
+            ?? makeWindow()
+        controller.session.open(url)
+        controller.showWindow(nil)
+    }
+
+    /// Asks for a ROM; it opens in `session`'s window, or a new one.
+    func showOpenPanel(in session: Session? = nil) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [Self.romType]
+        panel.allowsMultipleSelection = true
+        guard panel.runModal() == .OK else { return }
+        for (i, url) in panel.urls.enumerated() {
+            open(url, in: i == 0 ? session : nil)
+        }
+    }
+
+    /// Shows a window, creating an empty one if there is none.
+    func showAnyWindow() {
+        (controllers.last ?? makeWindow()).showWindow(nil)
+    }
+
+    /// Saves every game; for quitting.
+    func closeAll() {
+        for controller in controllers {
+            controller.session.shutdown()
+        }
+    }
+
+    private func makeWindow() -> GameWindowController {
+        let controller = GameWindowController(manager: self, cascadeFrom: controllers.last?.window)
+        controllers.append(controller)
+        return controller
+    }
+
+    fileprivate func windowBecameActive(_ controller: GameWindowController) {
+        activeSession = controller.session
+        for other in controllers {
+            other.session.isAudible = other === controller
+        }
+    }
+
+    fileprivate func windowClosed(_ controller: GameWindowController) {
+        controller.session.shutdown()
+        controllers.removeAll { $0 === controller }
+        if activeSession === controller.session {
+            activeSession = nil
+        }
+    }
+}
+
+/// A window playing one game.
+@MainActor
+final class GameWindowController: NSWindowController, NSWindowDelegate {
+    let session = Session()
+    private weak var manager: WindowManager?
+
+    init(manager: WindowManager, cascadeFrom previous: NSWindow?) {
+        self.manager = manager
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 256 * 3, height: 224 * 3),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered, defer: false)
+        window.contentMinSize = NSSize(width: 256, height: 224)
+        window.isReleasedWhenClosed = false
+        window.collectionBehavior.insert(.fullScreenPrimary)
+        window.tabbingMode = .disallowed
+        super.init(window: window)
+        window.delegate = self
+        window.contentView = NSHostingView(rootView: ContentView(session: session, manager: manager))
+        if let previous {
+            // place it below and right of the last window
+            window.setFrame(previous.frame, display: false)
+            window.setFrameTopLeftPoint(window.cascadeTopLeft(from: NSPoint(x: previous.frame.minX, y: previous.frame.maxY)))
+        } else {
+            // the first window remembers where it was
+            window.setFrameAutosaveName("GameWindow")
+            if !window.setFrameUsingName("GameWindow") {
+                window.center()
+            }
+        }
+        trackTitle()
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func showWindow(_ sender: Any?) {
+        super.showWindow(sender)
+        window?.makeKeyAndOrderFront(sender)
+        NSApp.activate()
+    }
+
+    /// Keeps the window title on the game's name.
+    private func trackTitle() {
+        withObservationTracking {
+            window?.title = session.title
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.trackTitle() }
+        }
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        manager?.windowBecameActive(self)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        manager?.windowClosed(self)
+    }
+}
+
+struct ContentView: View {
+    @Bindable var session: Session
+    let manager: WindowManager
+
+    var body: some View {
+        ZStack {
+            GameView(session: session)
+            if !session.isPlaying {
+                VStack(spacing: 12) {
+                    Text("Open a ROM to play")
+                        .font(.title2)
+                    Text("Choose File › Open (⌘O), or drop a .nes file here.")
+                        .foregroundStyle(.secondary)
+                    Button("Open…") { manager.showOpenPanel(in: session) }
+                        .buttonStyle(.glassProminent)
+                }
+                .foregroundStyle(.white)
+            }
+            if let status = session.status {
+                Text(status)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .glassEffect()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .padding(.top, 12)
+                    .transition(.opacity)
+            }
+            if session.isPaused {
+                Text("Paused")
+                    .font(.title2)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 10)
+                    .glassEffect()
+            }
+        }
+        .animation(.default, value: session.status)
+        .background(.black)
+        .frame(minWidth: 256, minHeight: 224)
+        .dropDestination(for: URL.self) { urls, _ in
+            let roms = urls.filter { $0.pathExtension.lowercased() == "nes" }
+            guard !roms.isEmpty else { return false }
+            // the first replaces this window's game; any others get their own
+            for (i, url) in roms.enumerated() {
+                manager.open(url, in: i == 0 ? session : nil)
+            }
+            return true
+        }
+        .alert("Couldn't open the game", isPresented: Binding(
+            get: { session.errorMessage != nil },
+            set: { if !$0 { session.errorMessage = nil } }
+        )) {
+            Button("OK") {}
+        } message: {
+            Text(session.errorMessage ?? "")
+        }
+    }
+}
