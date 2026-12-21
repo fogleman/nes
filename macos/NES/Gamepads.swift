@@ -2,7 +2,8 @@ import AppKit
 import GameController
 
 /// Feeds connected game controllers to the active window's game: the
-/// first pad is player 1, the second player 2.
+/// first pad is player 1, the second player 2. Buttons follow
+/// AppSettings.padBindings.
 ///
 /// Buttons are read by name from the physical input profile, so pads
 /// without a full gamepad layout (a single Joy-Con held sideways) work
@@ -27,8 +28,15 @@ final class GamepadManager {
         if debug { FileHandle.standardError.write((message() + "\n").data(using: .utf8)!) }
     }
 
+    /// The app's manager, for the Settings window.
+    static weak var shared: GamepadManager?
+
+    /// Whether any controller is connected.
+    var hasPads: Bool { !pads.isEmpty }
+
     init(windows: WindowManager) {
         self.windows = windows
+        GamepadManager.shared = self
         let center = NotificationCenter.default
         center.addObserver(forName: .GCControllerDidConnect, object: nil, queue: .main) { [weak self] note in
             nonisolated(unsafe) let controller = note.object as? GCController
@@ -96,29 +104,80 @@ final class GamepadManager {
         if target == nil {
             target = windows?.activeSession?.loop
         }
+        if recorder != nil {
+            // the Settings window is waiting for a button: the game gets none
+            target?.padInput.store(0, ordering: .relaxed)
+            recordNewPress()
+            return
+        }
+        let bindings = AppSettings.shared.padBindings
         var bits: UInt32 = 0
-        var comboHeld = false
+        var pauseHeld = false
         // in the background a pad's last state would stay held
         for (player, pad) in pads.prefix(2).enumerated() where NSApp.isActive {
-            let state = Self.read(pad.physicalInputProfile)
+            let state = Self.read(pad.physicalInputProfile, bindings)
             bits |= state.buttons << (8 * player) | state.turbo << (16 + 2 * player)
-            comboHeld = comboHeld || state.pauseCombo
+            pauseHeld = pauseHeld || state.pause
         }
         target?.padInput.store(bits, ordering: .relaxed)
         if bits != lastBits {
             Self.log("pads: buttons \(String(bits, radix: 2)) -> \(target == nil ? "no game" : "game")")
             lastBits = bits
         }
-        // holding both shoulder buttons toggles pause
-        if comboHeld && !pauseComboHeld, let session = windows?.activeSession, session.isPlaying {
+        if pauseHeld && !pauseComboHeld, let session = windows?.activeSession, session.isPlaying {
             session.isPaused.toggle()
         }
-        pauseComboHeld = comboHeld
+        pauseComboHeld = pauseHeld
     }
 
-    private static func read(_ profile: GCPhysicalInputProfile) -> (buttons: UInt32, turbo: UInt32, pauseCombo: Bool) {
+    // MARK: Recording a button for Settings
+
+    private var recorder: ((PadButton) -> Void)?
+    private var pressedWhenRecordingStarted = Set<String>()
+
+    /// Calls `done` with the next button pressed on any controller. Buttons
+    /// already held when this is called don't count.
+    func recordButton(_ done: @escaping (PadButton) -> Void) {
+        pressedWhenRecordingStarted = Set(pads.flatMap(Self.pressedButtons))
+        recorder = done
+    }
+
+    func cancelRecording() {
+        recorder = nil
+    }
+
+    private func recordNewPress() {
+        let pressed = pads.flatMap(Self.pressedButtons)
+        // a button let go may be pressed again to choose it
+        pressedWhenRecordingStarted.formIntersection(pressed)
+        guard let name = pressed.first(where: { !pressedWhenRecordingStarted.contains($0) }),
+              let recorder else { return }
+        let element = pads.lazy.compactMap { $0.physicalInputProfile.buttons[name] }.first
+        self.recorder = nil
+        // the press that chose it shouldn't reach the game
+        pauseComboHeld = true
+        recorder(PadButton(name: name, label: element?.localizedName ?? name))
+    }
+
+    private static func pressedButtons(_ pad: GCController) -> [String] {
+        pad.physicalInputProfile.buttons.compactMap { name, button in
+            // directions are not bindable
+            button.isPressed && !name.hasPrefix("Direction Pad") && !name.contains("Thumbstick (") ? name : nil
+        }
+    }
+
+    private static func read(_ profile: GCPhysicalInputProfile, _ bindings: PadBindings)
+        -> (buttons: UInt32, turbo: UInt32, pause: Bool) {
         func pressed(_ name: String) -> Bool {
             profile.buttons[name]?.isPressed ?? false
+        }
+        func held(_ action: PadAction) -> Bool {
+            guard let button = bindings[action] else { return false }
+            // a lone right Joy-Con has no Options (−) button: Home stands in
+            if button.name == GCInputButtonOptions && profile.buttons[GCInputButtonOptions] == nil {
+                return pressed(GCInputButtonHome)
+            }
+            return pressed(button.name)
         }
         func direction(_ check: (GCControllerDirectionPad) -> Bool) -> Bool {
             [GCInputDirectionPad, GCInputLeftThumbstick].contains { name in
@@ -126,17 +185,19 @@ final class GamepadManager {
             }
         }
         var buttons: Console.Buttons = []
-        if pressed(GCInputButtonB) { buttons.insert(.a) } // right
-        if pressed(GCInputButtonA) { buttons.insert(.b) } // bottom
-        if pressed(GCInputButtonMenu) { buttons.insert(.start) }
-        let hasSelect = profile.buttons[GCInputButtonOptions] != nil
-        if pressed(hasSelect ? GCInputButtonOptions : GCInputButtonHome) { buttons.insert(.select) }
+        if held(.a) { buttons.insert(.a) }
+        if held(.b) { buttons.insert(.b) }
+        if held(.select) { buttons.insert(.select) }
+        if held(.start) { buttons.insert(.start) }
         if direction({ $0.up.isPressed }) { buttons.insert(.up) }
         if direction({ $0.down.isPressed }) { buttons.insert(.down) }
         if direction({ $0.left.isPressed }) { buttons.insert(.left) }
         if direction({ $0.right.isPressed }) { buttons.insert(.right) }
-        let turbo: UInt32 = (pressed(GCInputButtonY) ? 1 : 0) | (pressed(GCInputButtonX) ? 2 : 0) // top, left
-        let combo = pressed(GCInputLeftShoulder) && pressed(GCInputRightShoulder)
-        return (UInt32(buttons.rawValue), turbo, combo)
+        let turbo: UInt32 = (held(.turboA) ? 1 : 0) | (held(.turboB) ? 2 : 0)
+        // Pause: its button, or by default both shoulder buttons together
+        let pause = bindings[.pause] == nil
+            ? pressed(GCInputLeftShoulder) && pressed(GCInputRightShoulder)
+            : held(.pause)
+        return (UInt32(buttons.rawValue), turbo, pause)
     }
 }

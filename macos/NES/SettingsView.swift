@@ -89,26 +89,29 @@ private struct ControlsSettings: View {
                     Button("Restore Defaults") { AppSettings.shared.resetKeys(player: player) }
                 }
             }
-            Section("Game controllers") {
-                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 4) {
-                    row("D-pad", "D-pad or left stick")
-                    row("A / B", "Right / bottom face button")
-                    row("Turbo A / B", "Top / left face button")
-                    row("Start / Select", "Menu (+) / Options (−, Back, Share)")
-                    row("Pause", "Hold both shoulder buttons")
+            Section {
+                ForEach(PadAction.allCases, id: \.self) { action in
+                    LabeledContent(action.name) {
+                        PadField(action: action, button: settings.padBindings[action])
+                            .frame(width: 160, height: 24)
+                    }
                 }
-                Text("The first controller is player 1, the second player 2. Remap buttons in System Settings › Game Controllers.")
-                    .foregroundStyle(.secondary)
+                LabeledContent("Directions") {
+                    Text("D-pad or left stick").foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("Game controllers")
+            } footer: {
+                HStack {
+                    Text("Click a button, then press the new one on the controller. The first controller is player 1, the second player 2.")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Restore Defaults") { AppSettings.shared.resetPadButtons() }
+                }
             }
         }
         .formStyle(.grouped)
-    }
-
-    private func row(_ nes: String, _ pad: String) -> some View {
-        GridRow {
-            Text(nes)
-            Text(pad).foregroundStyle(.secondary)
-        }
+        .frame(height: 640) // scrolls
     }
 }
 
@@ -236,5 +239,111 @@ final class KeyRecorderView: NSView {
         // keypad keys type the same characters as the main ones
         let keypad: Set<UInt16> = [65, 67, 69, 75, 78, 81, 82, 83, 84, 85, 86, 87, 88, 89, 91, 92]
         return keypad.contains(event.keyCode) ? "Keypad \(typed)" : typed
+    }
+}
+
+/// Shows the controller button for an action; click it and press a button
+/// on a controller to rebind.
+private struct PadField: NSViewRepresentable {
+    let action: PadAction
+    let button: PadButton?
+
+    func makeNSView(context: Context) -> PadRecorderView {
+        PadRecorderView()
+    }
+
+    func updateNSView(_ view: PadRecorderView, context: Context) {
+        view.action = action
+        view.button = button
+        view.refresh()
+    }
+}
+
+/// A clickable field that records the next controller button pressed.
+final class PadRecorderView: NSView {
+    var action = PadAction.a
+    var button: PadButton?
+    private var recording = false {
+        didSet { refresh() }
+    }
+    private let label = NSTextField(labelWithString: "")
+
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 6
+        layer?.borderWidth = 1
+        label.alignment = .center
+        label.lineBreakMode = .byTruncatingTail
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            label.centerXAnchor.constraint(equalTo: centerXAnchor),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            label.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 4),
+        ])
+        refresh()
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var acceptsFirstResponder: Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let pads = GamepadManager.shared, pads.hasPads else {
+            NSSound.beep()
+            return
+        }
+        recording = true
+        window?.makeFirstResponder(self)
+        let action = self.action
+        pads.recordButton { [weak self] button in
+            AppSettings.shared.bind(button, to: action)
+            self?.stopRecording()
+        }
+    }
+
+    override func resignFirstResponder() -> Bool {
+        if recording {
+            GamepadManager.shared?.cancelRecording()
+            recording = false
+        }
+        return super.resignFirstResponder()
+    }
+
+    override func keyDown(with event: NSEvent) {
+        guard recording else { return super.keyDown(with: event) }
+        switch event.keyCode {
+        case 51, 117: // Delete: clear (Pause goes back to both shoulders)
+            AppSettings.shared.bind(nil, to: action)
+        default: // Esc or any other key: cancel
+            break
+        }
+        GamepadManager.shared?.cancelRecording()
+        stopRecording()
+    }
+
+    private func stopRecording() {
+        recording = false
+        if window?.firstResponder === self {
+            window?.makeFirstResponder(nil)
+        }
+    }
+
+    func refresh() {
+        if recording {
+            label.stringValue = "Press a button…"
+            label.textColor = .controlAccentColor
+            layer?.borderColor = NSColor.controlAccentColor.cgColor
+        } else {
+            if let button {
+                label.stringValue = button.label
+            } else {
+                label.stringValue = action == .pause ? "Both shoulders" : "—"
+            }
+            label.textColor = button == nil && action != .pause ? .secondaryLabelColor : .labelColor
+            layer?.borderColor = NSColor.separatorColor.cgColor
+        }
+        layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
     }
 }

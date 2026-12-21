@@ -42,9 +42,10 @@ player 1, the second player 2, alongside the keyboard. Buttons are mapped by
 position, like on a NES pad: the right face button is A, the bottom one B, the
 top and left ones turbo A and B; + / Menu is Start and − / Back / Share is
 Select. Holding both shoulder buttons pauses. A single Joy-Con held sideways
-works too: its stick is the D-pad and SL/SR are the shoulders. It has no
-Select button that reaches the app: Home stays with macOS. Remapping in
-System Settings › Game Controllers applies.
+works too: its stick is the D-pad and SL/SR are the shoulders; Home stays
+with macOS, so bind Select to another button. Buttons can be rebound in
+Settings › Controls (one mapping for every controller); remapping in
+System Settings › Game Controllers applies too.
 
 `NES_TIMING=1` makes the app print frame timing for each game once a second;
 `NES_PADS=1` logs controllers and button changes.

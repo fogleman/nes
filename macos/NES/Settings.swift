@@ -66,6 +66,46 @@ struct KeyBindings: Codable, Equatable, Sendable {
     ]
 }
 
+/// What a game controller button can do. Directions always come from the
+/// D-pad and left stick.
+enum PadAction: Int, CaseIterable, Sendable {
+    case a, b, turboA, turboB, select, start, pause
+
+    var name: String {
+        ["A", "B", "Turbo A", "Turbo B", "Select", "Start", "Pause"][rawValue]
+    }
+}
+
+/// A controller button: its input name (e.g. GCInputButtonA, "Button A")
+/// and the label shown for it.
+struct PadButton: Codable, Equatable, Sendable {
+    var name: String
+    var label: String
+}
+
+/// Controller buttons, by PadAction; shared by every controller. A nil
+/// Pause means holding both shoulder buttons.
+struct PadBindings: Codable, Equatable, Sendable {
+    var buttons: [PadButton?]
+
+    subscript(action: PadAction) -> PadButton? {
+        get { buttons[action.rawValue] }
+        set { buttons[action.rawValue] = newValue }
+    }
+
+    /// By position, like on a NES pad: right face button A, bottom B, top
+    /// and left turbo A and B. Apple names the bottom face button A.
+    static let defaults = PadBindings(buttons: [
+        PadButton(name: "Button B", label: "Right face (B)"),
+        PadButton(name: "Button A", label: "Bottom face (A)"),
+        PadButton(name: "Button Y", label: "Top face (Y)"),
+        PadButton(name: "Button X", label: "Left face (X)"),
+        PadButton(name: "Button Options", label: "Options (−)"),
+        PadButton(name: "Button Menu", label: "Menu (+)"),
+        nil,
+    ])
+}
+
 /// The user's settings, kept between launches in the app's defaults.
 /// Changes apply at once to every window.
 @MainActor
@@ -78,6 +118,8 @@ final class AppSettings {
     var volume: Double { didSet { save() } }
     /// Keys of players 1 and 2.
     private(set) var bindings: [KeyBindings] { didSet { save() } }
+    /// Game controller buttons, for every controller.
+    private(set) var padBindings: PadBindings { didSet { save() } }
 
     @ObservationIgnored private let defaults = UserDefaults.standard
 
@@ -97,6 +139,13 @@ final class AppSettings {
         } else {
             bindings = KeyBindings.defaults
         }
+        if let data = d.data(forKey: "padButtons"),
+           let saved = try? JSONDecoder().decode(PadBindings.self, from: data),
+           saved.buttons.count == PadAction.allCases.count {
+            padBindings = saved
+        } else {
+            padBindings = PadBindings.defaults
+        }
     }
 
     private func save() {
@@ -108,6 +157,27 @@ final class AppSettings {
         if let data = try? JSONEncoder().encode(bindings) {
             defaults.set(data, forKey: "keys")
         }
+        if let data = try? JSONEncoder().encode(padBindings) {
+            defaults.set(data, forKey: "padButtons")
+        }
+    }
+
+    /// Binds a controller button to an action; an action that had it gets
+    /// this action's old button, so the two swap.
+    func bind(_ button: PadButton?, to action: PadAction) {
+        var pad = padBindings
+        let previous = pad[action]
+        if let button {
+            for other in PadAction.allCases where other != action && pad[other]?.name == button.name {
+                pad[other] = previous
+            }
+        }
+        pad[action] = button
+        padBindings = pad
+    }
+
+    func resetPadButtons() {
+        padBindings = PadBindings.defaults
     }
 
     /// Binds `key` to a player's action. If another action (of either
