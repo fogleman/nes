@@ -30,7 +30,13 @@ final class WindowManager {
             ?? controllers.first(where: { !$0.session.isPlaying })
             ?? makeWindow()
         controller.session.open(url)
-        controller.showWindow(nil)
+        if controller.session.isPlaying {
+            Library.shared.noteOpened(url)
+            controller.showWindow(nil)
+        } else if !controller.session.isPlaying && controller.window?.isVisible != true {
+            // couldn't open it: say so in a window that would otherwise stay empty
+            controller.showWindow(nil)
+        }
     }
 
     /// Asks for a ROM; it opens in `session`'s window, or a new one.

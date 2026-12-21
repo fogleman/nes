@@ -189,6 +189,81 @@ func nes_load_slot(h C.uintptr_t, slot C.int) C.int {
 	return 0
 }
 
+// nes_render_title runs the ROM at path from power-on, without sound and
+// without touching its saves, until it shows a title screen, and copies
+// that frame (256x240 RGBA) to dst. A title screen is taken to be the
+// first picture, from minFrames on, with some colour that has barely
+// changed for a second (intros keep moving; title screens wait); failing
+// that, the frame at maxFrames. Returns 0, or -1 if the ROM cannot be
+// loaded or run. Safe to call from several threads at once.
+//
+//export nes_render_title
+func nes_render_title(path *C.char, minFrames, maxFrames C.int, dst *C.uint8_t) (result C.int) {
+	// a ROM the core can't run must not take the app down with it
+	defer func() {
+		if recover() != nil {
+			result = -1
+		}
+	}()
+	console, err := nes.NewConsole(C.GoString(path))
+	if err != nil {
+		return -1
+	}
+	console.Reset()
+	var previous []byte
+	still := 0 // half-second steps without change
+	for frame := 1; frame <= int(maxFrames); frame++ {
+		console.StepFrame()
+		if frame%30 != 0 {
+			continue
+		}
+		pix := append([]byte(nil), console.Buffer().Pix...)
+		if previous != nil && colorful(pix) && changedFraction(previous, pix) < 0.03 {
+			still++
+		} else {
+			still = 0
+		}
+		previous = pix
+		if frame >= int(minFrames) && still >= 2 {
+			break
+		}
+	}
+	copy(unsafe.Slice((*byte)(unsafe.Pointer(dst)), frameWidth*frameHeight*4), console.Buffer().Pix)
+	return 0
+}
+
+// colorful reports whether an RGBA picture has at least 4 distinct colours,
+// sampling every 4th pixel of every 4th row.
+func colorful(pix []byte) bool {
+	seen := map[uint32]bool{}
+	for y := 0; y < frameHeight; y += 4 {
+		for x := 0; x < frameWidth; x += 4 {
+			i := (y*frameWidth + x) * 4
+			seen[uint32(pix[i])<<16|uint32(pix[i+1])<<8|uint32(pix[i+2])] = true
+			if len(seen) >= 4 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// changedFraction returns the fraction of pixels (every other one of every
+// other row) that differ between two RGBA pictures.
+func changedFraction(a, b []byte) float64 {
+	n, changed := 0, 0
+	for y := 0; y < frameHeight; y += 2 {
+		for x := 0; x < frameWidth; x += 2 {
+			i := (y*frameWidth + x) * 4
+			n++
+			if a[i] != b[i] || a[i+1] != b[i+1] || a[i+2] != b[i+2] {
+				changed++
+			}
+		}
+	}
+	return float64(changed) / float64(n)
+}
+
 // load resumes the given snapshot (-1: the automatic one), or failing
 // that resets the console and restores its battery RAM.
 func (s *session) load(snapshot int) {

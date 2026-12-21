@@ -17,6 +17,8 @@ struct NESApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("Open…") { appDelegate.windows.showOpenPanel() }
                     .keyboardShortcut("o")
+                Button("Library") { appDelegate.showLibrary() }
+                    .keyboardShortcut("l")
             }
             CommandMenu("Console") {
                 ConsoleCommands(windows: appDelegate.windows)
@@ -60,6 +62,7 @@ private struct ConsoleCommands: View {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let windows = WindowManager()
     private var gamepads: GamepadManager?
+    private var library: LibraryWindowController?
     private var openedFiles = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -73,7 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             windows.open(URL(fileURLWithPath: path))
         }
         if args.isEmpty && !openedFiles {
-            windows.showAnyWindow()
+            showLibrary()
         }
     }
 
@@ -87,9 +90,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         if !hasVisibleWindows {
-            windows.showAnyWindow()
+            showLibrary()
         }
         return true
+    }
+
+    func showLibrary() {
+        if library == nil {
+            library = LibraryWindowController(windows: windows)
+        }
+        library?.showWindow(nil)
     }
 
     /// Applies display and volume settings now and whenever they change.

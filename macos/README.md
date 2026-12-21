@@ -17,6 +17,15 @@ The Xcode build runs `build-libnes.sh`, which compiles the Go core into
 
 ## Use
 
+The Library (⌘L, shown at launch) has every ROM in a folder you choose,
+subfolders included, with a thumbnail of each; double-click one to play.
+Until you choose a folder, it is the folder of the last ROM you opened.
+Thumbnails are shared with the GLFW version in `~/.nes/thumbnail`. A missing
+one is downloaded from that version's thumbnail site, which sends it the
+ROM's MD5; the site has few of them now, so otherwise the ROM is run without
+sound until its title screen shows, and that frame is used. Delete a
+thumbnail to make it again.
+
 Open a ROM with File › Open (⌘O), by dropping a `.nes` file on the Dock icon,
 or with Open With in Finder. Each game plays in its own window, so several can
 run at once; only the active window's game is heard, and the Console menu acts
