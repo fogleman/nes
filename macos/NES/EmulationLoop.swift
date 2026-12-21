@@ -115,6 +115,10 @@ final class EmulationLoop: NSObject, CAMetalDisplayLinkDelegate, @unchecked Send
             let link = CAMetalDisplayLink(metalLayer: layer)
             // the NES makes ~60 frames a second: one per refresh at 60 Hz
             link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
+            // Draw each frame one refresh before it is shown, not the default
+            // three: that saved 33 ms between a button press and the screen.
+            // A frame takes ~5 ms of the 16.7 available, so there's room.
+            link.preferredFrameLatency = 1
             link.delegate = loop
             link.add(to: RunLoop.current, forMode: .default)
             loop.link = link
@@ -186,7 +190,7 @@ final class EmulationLoop: NSObject, CAMetalDisplayLinkDelegate, @unchecked Send
         renderer.draw(to: update.drawable, showFrame: console != nil)
         stats.record(game: console?.url.deletingPathExtension().lastPathComponent ?? "-", start: t0, stepped: stepped, step: t1 - t0,
                      draw: CACurrentMediaTime() - t1, refresh: rate,
-                     queued: audioRing?.count ?? 0)
+                     queued: audioRing?.count ?? 0, ahead: presentAt - t0)
     }
 
     private func setButtons(_ console: Console) {
@@ -207,10 +211,10 @@ private struct TickStats {
     static let enabled = ProcessInfo.processInfo.environment["NES_TIMING"] != nil
     var since = 0.0, last = 0.0, maxGap = 0.0
     var ticks = 0, frames = 0, perTick = [0, 0, 0]
-    var step = 0.0, draw = 0.0, maxStep = 0.0
+    var step = 0.0, draw = 0.0, maxStep = 0.0, ahead = 0.0
 
     mutating func record(game: String, start: Double, stepped: Int, step: Double, draw: Double,
-                         refresh: Double, queued: Int) {
+                         refresh: Double, queued: Int, ahead: Double) {
         guard Self.enabled else { return }
         if last > 0 { maxGap = max(maxGap, start - last) }
         last = start
@@ -221,11 +225,12 @@ private struct TickStats {
         self.step += step
         self.draw += draw
         maxStep = max(maxStep, step)
+        self.ahead += ahead
         guard start - since >= 1 else { return }
         let ms = { (v: Double) in String(format: "%.2f", v * 1000) }
         let line = "[\(game)] ticks/s \(ticks) frames/s \(frames) by-frames 0:\(perTick[0]) 1:\(perTick[1]) 2+:\(perTick[2])"
             + " maxgap \(ms(maxGap))ms step \(ms(self.step / Double(ticks)))ms maxstep \(ms(maxStep))ms"
-            + " draw \(ms(self.draw / Double(ticks)))ms refresh \(String(format: "%.2f", refresh)) queued \(queued)\n"
+            + " draw \(ms(self.draw / Double(ticks)))ms refresh \(String(format: "%.2f", refresh)) queued \(queued) ahead \(ms(self.ahead / Double(ticks)))ms\n"
         FileHandle.standardError.write(line.data(using: .utf8)!)
         self = TickStats()
     }
