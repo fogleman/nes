@@ -62,6 +62,61 @@ final class WindowManager {
         }
     }
 
+    /// The windows with a game in them, on screen.
+    private var gameWindows: [NSWindow] {
+        controllers.compactMap { controller in
+            guard controller.session.isPlaying, let window = controller.window,
+                  window.isVisible, !window.isMiniaturized,
+                  !window.styleMask.contains(.fullScreen) else { return nil }
+            return window
+        }
+    }
+
+    /// Arranges the game windows in a grid filling the screen of the key
+    /// window, in reading order of where they are now, with as many
+    /// columns as make the games largest.
+    func tileWindows() {
+        let windows = gameWindows.sorted {
+            // top to bottom (in rows of 100 points), then left to right
+            let a = (-Int($0.frame.maxY) / 100, Int($0.frame.minX))
+            let b = (-Int($1.frame.maxY) / 100, Int($1.frame.minX))
+            return a < b
+        }
+        guard !windows.isEmpty,
+              let screen = (NSApp.keyWindow?.screen ?? windows[0].screen ?? NSScreen.main)?.visibleFrame
+        else { return }
+        let titleBar = windows[0].frame.height - windows[0].contentLayoutRect.height
+        let gap: CGFloat = 8
+        let picture = CGSize(width: 256, height: AppSettings.shared.display.cropOverscan ? 224 : 240)
+        // how much the picture is scaled up in a grid with this many columns
+        func scale(columns: Int) -> CGFloat {
+            let rows = (windows.count + columns - 1) / columns
+            let width = (screen.width - gap * CGFloat(columns + 1)) / CGFloat(columns)
+            let height = (screen.height - gap * CGFloat(rows + 1)) / CGFloat(rows) - titleBar
+            return min(width / picture.width, height / picture.height)
+        }
+        let columns = (1...windows.count).max { scale(columns: $0) < scale(columns: $1) } ?? 1
+        let rows = (windows.count + columns - 1) / columns
+        // windows just big enough for the picture, the grid centred
+        let size = scale(columns: columns)
+        let width = (picture.width * size).rounded(.down)
+        let height = (picture.height * size).rounded(.down) + titleBar
+        let gridWidth = CGFloat(columns) * width + CGFloat(columns - 1) * gap
+        let gridHeight = CGFloat(rows) * height + CGFloat(rows - 1) * gap
+        let left = screen.midX - gridWidth / 2, top = screen.midY + gridHeight / 2
+        for (i, window) in windows.enumerated() {
+            let column = i % columns, row = i / columns
+            // a last row that isn't full is centred too
+            let inRow = row == rows - 1 ? windows.count - row * columns : columns
+            let indent = CGFloat(columns - inRow) * (width + gap) / 2
+            let frame = NSRect(
+                x: left + indent + CGFloat(column) * (width + gap),
+                y: top - CGFloat(row + 1) * height - CGFloat(row) * gap,
+                width: width, height: height)
+            window.setFrame(frame.integral, display: true, animate: true)
+        }
+    }
+
     /// Saves every game; for quitting.
     func closeAll() {
         for controller in controllers {

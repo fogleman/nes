@@ -17,6 +17,9 @@ The Xcode build runs `build-libnes.sh`, which compiles the Go core into
 
 ## Use
 
+Window › **Tile Game Windows** (⌥⌘T) arranges the open games in a grid
+on the active window's screen, as large as they fit.
+
 Settings › Controls › **Run ahead** shows each frame one frame early, so
 games react to buttons 17 ms sooner. Settings › Display › **Reduce sprite
 flicker** draws every sprite on a line instead of the NES's 8.

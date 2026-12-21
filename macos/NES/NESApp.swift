@@ -20,6 +20,10 @@ struct NESApp: App {
                 Button("Library") { appDelegate.showLibrary() }
                     .keyboardShortcut("l")
             }
+            CommandGroup(after: .windowArrangement) {
+                Button("Tile Game Windows") { appDelegate.windows.tileWindows() }
+                    .keyboardShortcut("t", modifiers: [.command, .option])
+            }
             CommandMenu("Console") {
                 ConsoleCommands(windows: appDelegate.windows)
             }
