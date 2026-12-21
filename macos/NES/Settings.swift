@@ -23,7 +23,7 @@ struct DisplayOptions: Sendable, Equatable {
     var colorize = false
     var cropOverscan = true
     /// Draw every sprite on a line, not only 8 as the NES can.
-    var noSpriteLimit = false
+    var noSpriteLimit = true
     /// Show the picture a frame ahead, hiding the game's reaction delay.
     var runAhead = false
 }
@@ -135,7 +135,7 @@ final class AppSettings {
         display.effect = ScreenEffect(rawValue: d.integer(forKey: "effect")) ?? .none
         display.colorize = d.bool(forKey: "colorize")
         display.cropOverscan = d.object(forKey: "cropOverscan") as? Bool ?? true
-        display.noSpriteLimit = d.bool(forKey: "noSpriteLimit")
+        display.noSpriteLimit = d.object(forKey: "noSpriteLimit") as? Bool ?? true
         display.runAhead = d.bool(forKey: "runAhead")
         self.display = display
         volume = min(max(d.object(forKey: "volume") as? Double ?? 1, 0), 1)
