@@ -17,6 +17,9 @@ The Xcode build runs `build-libnes.sh`, which compiles the Go core into
 
 ## Use
 
+Console › **Take Screenshot** (⌘S) saves the picture as a PNG, 4× with
+sharp pixels, where macOS saves screenshots (normally the Desktop).
+
 Window › **Tile Game Windows** (⌥⌘T) arranges the open games in a grid
 on the active window's screen, as large as they fit.
 

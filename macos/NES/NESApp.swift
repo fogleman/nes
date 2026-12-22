@@ -46,6 +46,9 @@ private struct ConsoleCommands: View {
         Button("Reset") { session?.reset() }
             .keyboardShortcut("r")
             .disabled(session == nil)
+        Button("Take Screenshot") { session?.takeScreenshot() }
+            .keyboardShortcut("s")
+            .disabled(session == nil)
         Divider()
         Menu("Save State") {
             ForEach(0..<10) { slot in

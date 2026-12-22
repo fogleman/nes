@@ -90,6 +90,75 @@ final class Session {
         loop?.perform { $0.onConsole { $0.reset() } }
     }
 
+    /// Saves the picture as a PNG, 4x and with sharp pixels, where macOS
+    /// saves screenshots, named after the game and the time.
+    func takeScreenshot() {
+        guard let game = gameURL?.deletingPathExtension().lastPathComponent else { return }
+        let crop = AppSettings.shared.display.cropOverscan
+        loop?.perform { loop in
+            let pixels = loop.onConsole { console in
+                var pixels = Data(count: Console.width * Console.height * 4)
+                pixels.withUnsafeMutableBytes { console.copyFrame(to: $0.baseAddress!.assumingMemoryBound(to: UInt8.self)) }
+                return pixels
+            }
+            guard let pixels else { return }
+            Task.detached(priority: .userInitiated) {
+                let url = Self.screenshotURL(game: game)
+                let saved = Self.png(pixels, crop: crop).map { (try? $0.write(to: url, options: .withoutOverwriting)) != nil } ?? false
+                await MainActor.run {
+                    self.showStatus(saved ? "Screenshot saved" : "Couldn't save the screenshot")
+                }
+            }
+        }
+    }
+
+    /// Where macOS saves screenshots (the Desktop unless changed), with a
+    /// name like "Super Mario Bros. 2026-12-22 at 01.02.03.png".
+    private nonisolated static func screenshotURL(game: String) -> URL {
+        let fm = FileManager.default
+        var folder = fm.urls(for: .desktopDirectory, in: .userDomainMask)[0]
+        if let path = UserDefaults(suiteName: "com.apple.screencapture")?.string(forKey: "location") {
+            let custom = URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true)
+            var isDirectory: ObjCBool = false
+            if fm.fileExists(atPath: custom.path, isDirectory: &isDirectory), isDirectory.boolValue {
+                folder = custom
+            }
+        }
+        let format = DateFormatter()
+        format.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
+        let base = "\(game) \(format.string(from: Date()))"
+        var url = folder.appending(path: base + ".png")
+        var n = 2
+        while fm.fileExists(atPath: url.path) {
+            url = folder.appending(path: "\(base) (\(n)).png")
+            n += 1
+        }
+        return url
+    }
+
+    /// The 256x240 RGBA frame as a PNG, scaled up 4x without smoothing.
+    private nonisolated static func png(_ pixels: Data, crop: Bool) -> Data? {
+        let width = Console.width, height = Console.height
+        let rows = crop ? 8..<(height - 8) : 0..<height
+        let scale = 4
+        guard let provider = CGDataProvider(data: pixels as CFData),
+              let frame = CGImage(
+                width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+                bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent),
+              let picture = frame.cropping(to: CGRect(x: 0, y: rows.lowerBound, width: width, height: rows.count)),
+              let context = CGContext(
+                data: nil, width: width * scale, height: rows.count * scale, bitsPerComponent: 8,
+                bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+        else { return nil }
+        context.interpolationQuality = .none
+        context.draw(picture, in: CGRect(x: 0, y: 0, width: width * scale, height: rows.count * scale))
+        guard let image = context.makeImage() else { return nil }
+        return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+    }
+
     func saveState(slot: Int) {
         loop?.perform { loop in
             let saved = loop.onConsole { $0.save(slot: slot) } ?? false
