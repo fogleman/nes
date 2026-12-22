@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/icon.png" width="160" alt="go-nes icon"></p>
+<p align="center"><img src="docs/icon.png" width="200" alt="go-nes icon"></p>
 
 # go-nes
 
