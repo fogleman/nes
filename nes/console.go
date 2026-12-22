@@ -1,6 +1,7 @@
 package nes
 
 import (
+	"bytes"
 	"encoding/gob"
 	"fmt"
 	"image"
@@ -144,6 +145,26 @@ func (console *Console) SetAudioSampleRate(sampleRate float64) {
 		console.APU.filterChain = nil
 	}
 }
+
+// RunAhead shows what the next frames would look like: it runs frames
+// more frames with the buttons as they are and no sound, so Buffer has
+// the last of them, then rewinds the console to where it was. Games
+// react to a button a frame or more after it is pressed; showing frames
+// ahead hides that delay. It returns an error if the state could not be
+// saved, without running anything.
+func (console *Console) RunAhead(frames int) error {
+	var state bytes.Buffer
+	if err := console.Save(gob.NewEncoder(&state)); err != nil {
+		return err
+	}
+	console.APU.muted = true
+	for i := 0; i < frames; i++ {
+		console.StepFrame()
+	}
+	console.APU.muted = false
+	return console.Load(gob.NewDecoder(&state))
+}
+
 func (console *Console) SaveState(filename string) error {
 	dir, _ := path.Split(filename)
 	if err := os.MkdirAll(dir, 0755); err != nil {
@@ -176,7 +197,32 @@ func (console *Console) Save(encoder *gob.Encoder) error {
 	console.PPU.Save(encoder)
 	console.Cartridge.Save(encoder)
 	console.Mapper.Save(encoder)
-	return encoder.Encode(true)
+	encoder.Encode(true)
+	// state added later goes after the end marker, so older saves still
+	// load (without it) and older versions ignore it
+	encoder.Encode(extraState{
+		Controllers: [2]controllerState{console.Controller1.state(), console.Controller2.state()},
+		SpriteRows:  console.PPU.spriteRows,
+		SpriteLow:   console.PPU.spriteLow,
+	})
+	if m, ok := console.Mapper.(extraSaver); ok {
+		return m.saveExtra(encoder)
+	}
+	return nil
+}
+
+// extraState is the part of a save state that came after the end marker.
+type extraState struct {
+	Controllers [2]controllerState
+	SpriteRows  [8]int
+	SpriteLow   byte
+}
+
+// extraSaver is implemented by mappers with state that came after the
+// end marker.
+type extraSaver interface {
+	saveExtra(encoder *gob.Encoder) error
+	loadExtra(decoder *gob.Decoder) error
 }
 
 func (console *Console) LoadState(filename string) error {
@@ -206,6 +252,17 @@ func (console *Console) Load(decoder *gob.Decoder) error {
 	var dummy bool
 	if err := decoder.Decode(&dummy); err != nil {
 		return err
+	}
+	var extra extraState
+	if decoder.Decode(&extra) != nil {
+		return nil // an older save
+	}
+	console.Controller1.setState(extra.Controllers[0])
+	console.Controller2.setState(extra.Controllers[1])
+	console.PPU.spriteRows = extra.SpriteRows
+	console.PPU.spriteLow = extra.SpriteLow
+	if m, ok := console.Mapper.(extraSaver); ok {
+		m.loadExtra(decoder)
 	}
 	return nil
 }

@@ -50,6 +50,25 @@ func (m *Mapper4) Save(encoder *gob.Encoder) error {
 	return encoder.Encode(m.irqEnable)
 }
 
+// the A12 watcher, saved after the end marker
+type mapper4Extra struct {
+	Dots, A12Low uint64
+	A12          bool
+}
+
+func (m *Mapper4) saveExtra(encoder *gob.Encoder) error {
+	return encoder.Encode(mapper4Extra{m.dots, m.a12Low, m.a12})
+}
+
+func (m *Mapper4) loadExtra(decoder *gob.Decoder) error {
+	var e mapper4Extra
+	if err := decoder.Decode(&e); err != nil {
+		return err
+	}
+	m.dots, m.a12Low, m.a12 = e.Dots, e.A12Low, e.A12
+	return nil
+}
+
 func (m *Mapper4) Load(decoder *gob.Decoder) error {
 	m.board.Load(decoder)
 	decoder.Decode(&m.register)

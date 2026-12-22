@@ -17,6 +17,19 @@ type Controller struct {
 	strobe  byte
 }
 
+// controllerState is a controller's shift register, for save states.
+type controllerState struct {
+	Index, Strobe byte
+}
+
+func (c *Controller) state() controllerState {
+	return controllerState{c.index, c.strobe}
+}
+
+func (c *Controller) setState(s controllerState) {
+	c.index, c.strobe = s.Index, s.Strobe
+}
+
 func NewController() *Controller {
 	return &Controller{}
 }
