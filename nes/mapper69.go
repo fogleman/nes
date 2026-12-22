@@ -2,9 +2,10 @@ package nes
 
 import "encoding/gob"
 
-// Mapper69 is the Sunsoft FME-7 (and 5A/5B, without the 5B's audio):
-// four 8 KiB PRG banks (the one at $6000 may be RAM), eight 1 KiB CHR
-// banks and a CPU-cycle IRQ counter.
+// Mapper69 is the Sunsoft FME-7 and 5A/5B: four 8 KiB PRG banks (the one
+// at $6000 may be RAM), eight 1 KiB CHR banks and a CPU-cycle IRQ counter.
+// The 5B adds a sound chip (Gimmick!); the FME-7 and 5A ignore its
+// registers, so it is always emulated: those games never write them.
 // https://www.nesdev.org/wiki/Sunsoft_FME-7
 type Mapper69 struct {
 	board
@@ -13,10 +14,11 @@ type Mapper69 struct {
 	irqEnable  bool
 	irqCounter bool // counter decrements
 	counter    uint16
+	audio      sunsoftAudio
 }
 
 func NewMapper69(console *Console) Mapper {
-	m := &Mapper69{board: newBoard(console)}
+	m := &Mapper69{board: newBoard(console), audio: newSunsoftAudio()}
 	m.setPRG8(3, -1)
 	return m
 }
@@ -39,7 +41,20 @@ func (m *Mapper69) Load(decoder *gob.Decoder) error {
 	return decoder.Decode(&m.counter)
 }
 
+// saveExtra and loadExtra save the sound chip, which came after the end
+// marker of save states.
+func (m *Mapper69) saveExtra(encoder *gob.Encoder) error {
+	return encoder.Encode(m.audio)
+}
+
+func (m *Mapper69) loadExtra(decoder *gob.Decoder) error {
+	// gob leaves out zero fields: start from a clean state
+	m.audio = sunsoftAudio{}
+	return decoder.Decode(&m.audio)
+}
+
 func (m *Mapper69) cpuCycle() {
+	m.audio.clock()
 	if !m.irqCounter {
 		return
 	}
@@ -47,6 +62,10 @@ func (m *Mapper69) cpuCycle() {
 	if m.counter == 0xFFFF && m.irqEnable {
 		m.console.CPU.triggerIRQ()
 	}
+}
+
+func (m *Mapper69) audioOutput() float32 {
+	return m.audio.output()
 }
 
 func (m *Mapper69) Read(address uint16) byte {
@@ -68,8 +87,9 @@ func (m *Mapper69) Write(address uint16, value byte) {
 		m.command = value & 0x0F
 	case address < 0xC000:
 		m.writeParameter(value)
+	default:
+		m.audio.write(address, value)
 	}
-	// $C000-$FFFF: Sunsoft 5B audio, not emulated
 }
 
 func (m *Mapper69) writeParameter(value byte) {

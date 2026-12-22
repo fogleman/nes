@@ -46,6 +46,9 @@ func NewConsole(path string) (*Console, error) {
 	console.CPU = NewCPU(&console)
 	console.APU = NewAPU(&console)
 	console.CPU.irqLine = console.APU.irqLine
+	if m, ok := mapper.(expansionAudio); ok {
+		console.APU.expansion = m
+	}
 	if m, ok := mapper.(cpuCycleMapper); ok {
 		console.CPU.mapperCycle = m.cpuCycle
 	}

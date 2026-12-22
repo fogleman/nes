@@ -8,12 +8,13 @@ import "encoding/gob"
 // background and 8x16 sprites, 1 KiB of internal RAM (ExRAM) usable as a
 // nametable, as extended attributes (a CHR bank and palette per tile) or
 // for a vertical split screen, a fill-mode nametable, a scanline IRQ and a
-// multiplier. Its sound channels are not emulated.
+// multiplier, and a sound chip with two pulse channels and a PCM channel.
 // https://www.nesdev.org/wiki/MMC5
 type Mapper5 struct {
 	*Cartridge
 	console *Console
 	s       mmc5State
+	audio   mmc5Audio
 }
 
 // mmc5State is everything a save state needs (exported for gob).
@@ -185,7 +186,11 @@ func (m *Mapper5) Read(address uint16) byte {
 			m.s.IRQPending = false
 			m.updateIRQ()
 		}
-		return m.readPRG(address)
+		value := m.readPRG(address)
+		if m.audio.pcmRead && address >= 0x8000 && address < 0xC000 {
+			m.audio.setPCM(value) // PCM read mode: the DAC takes what is read
+		}
+		return value
 	case address >= 0x5C00:
 		if m.s.ExRAMMode >= 2 {
 			return m.s.ExRAM[address-0x5C00]
@@ -201,6 +206,8 @@ func (m *Mapper5) Read(address uint16) byte {
 		m.s.IRQPending = false
 		m.updateIRQ()
 		return value
+	case address == 0x5015:
+		return m.audio.readStatus()
 	case address == 0x5205:
 		return byte(uint16(m.s.Multiplicand) * uint16(m.s.Multiplier))
 	case address == 0x5206:
@@ -228,6 +235,8 @@ func (m *Mapper5) Write(address uint16, value byte) {
 		case 2:
 			m.s.ExRAM[address-0x5C00] = value
 		}
+	case address <= 0x5015:
+		m.audio.write(address, value)
 	case address == 0x5100:
 		m.s.PRGMode = value & 3
 	case address == 0x5101:
@@ -326,8 +335,33 @@ func (m *Mapper5) ppuRead(address uint16) {
 	s.LastPPURead = int(address)
 }
 
-// cpuCycle ends the frame when the PPU has stopped reading for 3 cycles.
+// saveExtra and loadExtra save the sound chip, which came after the end
+// marker of save states.
+func (m *Mapper5) saveExtra(encoder *gob.Encoder) error {
+	a := &m.audio
+	a.pulse1.Save(encoder)
+	a.pulse2.Save(encoder)
+	return encoder.Encode(mmc5AudioState{a.pcm, a.pcmRead, a.frameCycle, a.odd})
+}
+
+func (m *Mapper5) loadExtra(decoder *gob.Decoder) error {
+	a := &m.audio
+	a.pulse1.Load(decoder)
+	a.pulse2.Load(decoder)
+	var s mmc5AudioState
+	err := decoder.Decode(&s)
+	a.pcm, a.pcmRead, a.frameCycle, a.odd = s.PCM, s.PCMRead, s.FrameCycle, s.Odd
+	return err
+}
+
+func (m *Mapper5) audioOutput() float32 {
+	return m.audio.output()
+}
+
+// cpuCycle clocks the sound chip, and ends the frame when the PPU has
+// stopped reading for 3 cycles.
 func (m *Mapper5) cpuCycle() {
+	m.audio.clock()
 	s := &m.s
 	if s.PPUReading {
 		s.IdleCycles = 0

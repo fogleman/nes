@@ -27,15 +27,17 @@ September 2023 (`3880f34`).
   timing around the APU and OAM DMA is correct.
 - An accuracy test suite runs blargg's test ROMs and others (CPU, PPU, APU,
   timing, MMC3, mapper tests) with `go test ./nes`.
+- Expansion audio: the sound chips of the Konami VRC6, the MMC5 and the
+  Sunsoft 5B are emulated and mixed with the APU, as on a Famicom.
 - Save states are complete. MMC5 state now loads correctly. The MMC3 IRQ
   watcher, the controller shift registers and some PPU sprite state are now
   saved too. Older save states still load.
 
 ### Mappers
 
-Added: MMC5 (5), MMC2 (9), MMC4 (10), Color Dreams (11), Action 53 (28),
-BNROM/NINA-001 (34), GxROM (66), Sunsoft FME-7 (69), Irem/Jaleco 78, TxSROM
-(118) and UNROM variant 180. NES 2.0 headers are read, and the mappers share
+Added: MMC5 (5), MMC2 (9), MMC4 (10), Color Dreams (11), Konami VRC6 (24,
+26), Action 53 (28), BNROM/NINA-001 (34), GxROM (66), Sunsoft FME-7/5B (69),
+Irem/Jaleco 78, TxSROM (118) and UNROM variant 180. NES 2.0 headers are read, and the mappers share
 a common base. The MMC3's IRQ counter is clocked from PPU A12, as on the
 hardware.
 
@@ -171,15 +173,16 @@ menu.
 | 2 | UxROM |
 | 3 | CNROM |
 | 4 | MMC3 |
-| 5 | MMC5 |
+| 5 | MMC5, with its sound |
 | 7 | AxROM |
 | 9, 10 | MMC2, MMC4 |
 | 11 | Color Dreams |
+| 24, 26 | Konami VRC6, with its sound |
 | 28 | Action 53 |
 | 34 | BNROM / NINA-001 |
 | 40 | SMB2J bootleg |
 | 66 | GxROM |
-| 69 | Sunsoft FME-7 |
+| 69 | Sunsoft FME-7, 5A, 5B (with its sound) |
 | 78 | Irem / Jaleco 74161 |
 | 118 | TxSROM |
 | 180 | UNROM (Crazy Climber) |

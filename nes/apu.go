@@ -73,6 +73,7 @@ type APU struct {
 	frameIRQ    bool // frame interrupt flag ($4015 bit 6)
 	resetDelay  int  // CPU cycles until a $4017 write resets the sequencer
 	filterChain FilterChain
+	expansion   expansionAudio // the cartridge's sound chip, if any
 }
 
 func NewAPU(console *Console) *APU {
@@ -146,6 +147,9 @@ func (apu *APU) output() float32 {
 	d := apu.dmc.output()
 	pulseOut := pulseTable[p1+p2]
 	tndOut := tndTable[3*t+2*n+d]
+	if apu.expansion != nil {
+		return pulseOut + tndOut + apu.expansion.audioOutput()
+	}
 	return pulseOut + tndOut
 }
 
