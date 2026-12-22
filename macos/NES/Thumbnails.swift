@@ -76,7 +76,7 @@ final class ThumbnailStore {
     private nonisolated static func download(_ hash: String) -> Data? {
         guard let url = URL(string: "https://www.michaelfogleman.com/static/nes/\(hash).png") else { return nil }
         var request = URLRequest(url: url, timeoutInterval: 10)
-        request.setValue("NES for macOS", forHTTPHeaderField: "User-Agent")
+        request.setValue("Go-NES for macOS", forHTTPHeaderField: "User-Agent")
         let done = DispatchSemaphore(value: 0)
         nonisolated(unsafe) var result: Data?
         URLSession.shared.dataTask(with: request) { data, response, _ in

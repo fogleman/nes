@@ -36,7 +36,7 @@ final class Session {
     var isPlaying: Bool { gameURL != nil }
 
     var title: String {
-        gameURL?.deletingPathExtension().lastPathComponent ?? "NES"
+        gameURL?.deletingPathExtension().lastPathComponent ?? "Go-NES"
     }
 
     /// Whether this game is heard: only the active window's is.

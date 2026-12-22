@@ -15,7 +15,7 @@ struct NESApp: App {
         }
         .commands {
             CommandGroup(replacing: .appInfo) {
-                Button("About NES") { showAboutPanel() }
+                Button("About Go-NES") { showAboutPanel() }
             }
             CommandGroup(replacing: .newItem) {
                 Button("Open…") { appDelegate.windows.showOpenPanel() }

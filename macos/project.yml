@@ -24,7 +24,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.emmanuelay.nes
-        PRODUCT_NAME: NES
+        PRODUCT_NAME: Go-NES
+        PRODUCT_MODULE_NAME: NES
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: NES/Info.plist
         SWIFT_OBJC_BRIDGING_HEADER: NES/NES-Bridging-Header.h
