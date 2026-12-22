@@ -14,6 +14,9 @@ struct NESApp: App {
             SettingsView()
         }
         .commands {
+            CommandGroup(replacing: .appInfo) {
+                Button("About NES") { showAboutPanel() }
+            }
             CommandGroup(replacing: .newItem) {
                 Button("Open…") { appDelegate.windows.showOpenPanel() }
                     .keyboardShortcut("o")
@@ -127,4 +130,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         windows.closeAll() // saves every game to resume next time
     }
+}
+
+/// The standard About panel, with credits for this app and the emulator
+/// it is built on.
+@MainActor
+private func showAboutPanel() {
+    let body = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+    let center = NSMutableParagraphStyle()
+    center.alignment = .center
+    center.paragraphSpacing = 6
+    let credits = NSMutableAttributedString()
+    func add(_ text: String, link: String? = nil, bold: Bool = false) {
+        var attributes: [NSAttributedString.Key: Any] = [
+            .font: bold ? NSFont.boldSystemFont(ofSize: body.pointSize) : body,
+            .foregroundColor: NSColor.labelColor,
+            .paragraphStyle: center,
+        ]
+        if let link { attributes[.link] = URL(string: link) }
+        credits.append(NSAttributedString(string: text, attributes: attributes))
+    }
+    add("go-nes", link: "https://github.com/emmanuelay/go-nes", bold: true)
+    add(" by Emmanuel Ay:\nthe macOS app, and accuracy and mapper work on the core.\n")
+    add("Based on ")
+    add("nes", link: "https://github.com/fogleman/nes", bold: true)
+    add(" by Michael Fogleman,\nwho wrote the original emulator core and GLFW front end.")
+    NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
+    NSApp.activate()
 }
