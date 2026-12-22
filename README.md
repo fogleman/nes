@@ -91,7 +91,7 @@ You need macOS 26 on Apple Silicon, Xcode and
 
     cd macos
     xcodegen generate
-    open NES.xcodeproj
+    open Go-NES.xcodeproj
 
 Then press ⌘R in Xcode. See [macos/README.md](macos/README.md) for more.
 

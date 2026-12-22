@@ -1,5 +1,5 @@
-# Generate NES.xcodeproj with: xcodegen generate (run in this folder)
-name: NES
+# Generate Go-NES.xcodeproj with: xcodegen generate (run in this folder)
+name: Go-NES
 options:
   bundleIdPrefix: com.emmanuelay
   deploymentTarget:
@@ -12,7 +12,7 @@ settings:
     MARKETING_VERSION: "0.1"
     CURRENT_PROJECT_VERSION: "1"
 targets:
-  NES:
+  Go-NES:
     type: application
     platform: macOS
     sources:
