@@ -63,8 +63,6 @@ library. It needs macOS 26 or later on Apple Silicon.
 - **Saves.** Autosave and resume, 10 save-state slots, and screenshots
   (⌘S). Saves and thumbnails are shared with the GLFW version.
 
-See [macos/README.md](macos/README.md) for building and using it.
-
 ### GLFW front end
 
 - PortAudio is replaced by [Oto](https://github.com/ebitengine/oto), so no C
@@ -77,26 +75,49 @@ See [macos/README.md](macos/README.md) for building and using it.
 - Overscan crop setting. The game list refreshes from its folder while it is
   shown.
 
-## Building
+## Getting the code
 
 You need Go 1.25 or later. The Go module path is still
-`github.com/fogleman/nes`, so build from a clone rather than with `go install`:
+`github.com/fogleman/nes`, so build from a clone rather than with
+`go install`:
 
     git clone https://github.com/emmanuelay/go-nes.git
     cd go-nes
 
-**macOS app:** needs Xcode and [XcodeGen](https://github.com/yonaskolb/XcodeGen):
+## Running the macOS app
 
-    cd macos && xcodegen generate && open NES.xcodeproj
+You need macOS 26 on Apple Silicon, Xcode and
+[XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
 
-**GLFW version:** on Linux, you need the usual GLFW/OpenGL development
-packages first.
+    cd macos
+    xcodegen generate
+    open NES.xcodeproj
+
+Then press ⌘R in Xcode. See [macos/README.md](macos/README.md) for more.
+
+## Running the GLFW version
+
+The GLFW version runs on macOS, Linux and Windows. It uses cgo, so you also
+need a C compiler and the OpenGL/windowing libraries:
+
+- **macOS:** the Xcode command line tools (`xcode-select --install`).
+- **Linux (Debian/Ubuntu):**
+  `sudo apt install gcc libgl1-mesa-dev xorg-dev libasound2-dev`.
+- **Windows:** a GCC toolchain such as [MSYS2](https://www.msys2.org/)
+  MinGW-w64, on your `PATH`.
+
+Run it straight from the clone, giving it a ROM or a folder of ROMs:
+
+    go run . path/to/game.nes     # play one game
+    go run . path/to/roms/        # choose from a menu of the games there
+
+Or build a binary once and run that:
 
     go build -o nes-bin .
-    ./nes-bin [rom_file|rom_directory]
+    ./nes-bin path/to/roms/
 
-Without an argument it looks for ROMs in the current directory. With a
-directory it shows a menu of the games in it. With a file it runs that game.
+Without an argument, it shows the ROMs in the current directory. The first
+build takes a minute while GLFW compiles; later ones are quick.
 
 ## GLFW controls
 
