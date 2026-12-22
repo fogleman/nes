@@ -77,7 +77,10 @@ ditto "$APP" "$STAGE/Go-NES.app"
 ln -s /Applications "$STAGE/Applications"
 hdiutil create -volname "Go-NES" -srcfolder "$STAGE" -fs APFS -format ULFO -ov "$DMG" -quiet
 rm -rf "$STAGE"
-codesign --sign "$SIGN_IDENTITY" $TIMESTAMP "$DMG"
+# A self-signed disk image would itself be checked, and refused, when
+# opened after a download; an unsigned one isn't, and macOS checks the app
+# when it starts instead. Only a Developer ID image is signed.
+(( ADHOC )) || codesign --sign "$SIGN_IDENTITY" $TIMESTAMP "$DMG"
 
 if (( NOTARIZE )); then
     step "Notarizing the disk image"
