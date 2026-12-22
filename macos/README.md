@@ -1,4 +1,4 @@
-# NES for macOS
+# go-nes for macOS
 
 A native macOS front end for the emulator: SwiftUI/AppKit and Metal on top
 of the Go core, which is built as a C library (`libnes/`).
