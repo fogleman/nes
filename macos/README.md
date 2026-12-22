@@ -9,8 +9,8 @@ Requires macOS 26 or later on Apple Silicon, Xcode, Go and
 ## Build
 
     cd macos
-    xcodegen generate     # creates NES.xcodeproj from project.yml
-    open NES.xcodeproj    # or: xcodebuild -scheme NES build
+    xcodegen generate     # creates Go-NES.xcodeproj from project.yml
+    open Go-NES.xcodeproj # or: xcodebuild -scheme Go-NES build
 
 The Xcode build runs `build-libnes.sh`, which compiles the Go core into
 `build/libnes/`. Regenerate the project after adding or removing source files.
