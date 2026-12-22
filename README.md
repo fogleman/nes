@@ -75,6 +75,23 @@ library. It needs macOS 26 or later on Apple Silicon.
 - Overscan crop setting. The game list refreshes from its folder while it is
   shown.
 
+## Download
+
+Get `Go-NES-<version>.dmg` from
+[Releases](https://github.com/emmanuelay/go-nes/releases). It needs macOS 26
+or later on an Apple Silicon Mac. Open the disk image and drag Go-NES to
+Applications.
+
+The app is self-signed, not notarized by Apple, so macOS blocks it the first
+time you open it. To allow it, once:
+
+1. Open Go-NES. macOS says it can't verify the app; click **Done**.
+2. Open **System Settings › Privacy & Security**, scroll down to Security,
+   and click **Open Anyway** next to the message about Go-NES.
+3. Confirm with your password or Touch ID, then click **Open**.
+
+After that it opens normally.
+
 ## Getting the code
 
 You need Go 1.25 or later. The Go module path is still

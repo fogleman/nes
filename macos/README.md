@@ -15,6 +15,17 @@ Requires macOS 26 or later on Apple Silicon, Xcode, Go and
 The Xcode build runs `build-libnes.sh`, which compiles the Go core into
 `build/libnes/`. Regenerate the project after adding or removing source files.
 
+## Release
+
+    ./release.sh --adhoc     # self-signed, as the published releases are
+
+This builds Release and writes `build/release/Go-NES-<version>.dmg`, with the
+version from `MARKETING_VERSION` in `project.yml`. With a Developer ID
+certificate and notarization credentials (`xcrun notarytool
+store-credentials go-nes`), `./release.sh` signs with Developer ID and
+notarizes and staples both the app and the disk image instead, so macOS
+opens it without asking.
+
 ## Use
 
 Console › **Take Screenshot** (⌘S) saves the picture as a PNG, 4× with
